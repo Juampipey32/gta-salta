@@ -1,4 +1,7 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { mergeGeometries } from "../vendor/jsm/utils/BufferGeometryUtils.js";
+import { buildRoadGraph, buildSignalVisuals } from "./roadgraph.js";
+import { PeopleManager } from "./people.js";
 
 function makeSaetaDestinationTex() {
   const c = document.createElement("canvas");
@@ -187,7 +190,7 @@ function createSculptedNpcCar(type, colorHex, contactShadowTex) {
 
   // Glowing headlights & taillights
   const hlMat = new THREE.MeshBasicMaterial({ color: 0xfff3cc });
-  const tlMat = new THREE.MeshBasicMaterial({ color: 0xff2929 });
+  const tlMat = new THREE.MeshBasicMaterial({ color: 0x7a1212, toneMapped: false });
   const hlGeo = new THREE.BoxGeometry(0.28, 0.13, 0.06);
   for (const sx of [-width * 0.34, width * 0.34]) {
     const hl = new THREE.Mesh(hlGeo, hlMat);
@@ -198,158 +201,511 @@ function createSculptedNpcCar(type, colorHex, contactShadowTex) {
   }
 
   g.userData.radius = length * 0.46;
-  return g;
+  g.userData.length = length;
+  g.userData.width = width;
+  g.userData.tailMat = tlMat;
+  return mergeByMaterial(g);
+}
+
+// One mesh per material instead of ~20 small ones: a car drops from ~22 draw calls to ~7.
+function mergeByMaterial(g) {
+  g.updateMatrixWorld(true);
+  const buckets = new Map();
+  const keep = [];
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    if (Array.isArray(o.material) || o.material.transparent) {
+      keep.push(o);
+      return;
+    }
+    let b = buckets.get(o.material);
+    if (!b) buckets.set(o.material, (b = { geos: [], shadow: false }));
+    const geo = o.geometry.clone();
+    geo.applyMatrix4(o.matrix);
+    for (const name of Object.keys(geo.attributes)) if (!["position", "normal", "uv"].includes(name)) geo.deleteAttribute(name);
+    b.geos.push(geo.index ? geo : geo);
+    if (o.castShadow) b.shadow = true;
+  });
+  const out = new THREE.Group();
+  out.userData = g.userData;
+  for (const [mat, b] of buckets) {
+    const merged = mergeGeometries(b.geos.map((x) => (x.index ? x : x)), false);
+    if (!merged) continue;
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = b.shadow;
+    m.receiveShadow = false;
+    out.add(m);
+  }
+  for (const o of keep) {
+    const c = o.clone();
+    c.position.copy(o.position);
+    c.quaternion.copy(o.quaternion);
+    c.scale.copy(o.scale);
+    out.add(c);
+  }
+  return out;
+}
+
+// --- Traffic: cars drive the road graph, keep their distance (IDM), turn at junctions,
+// stop at red lights and give way to people crossing. Pedestrians live in people.js.
+
+const CAR_COUNTS = { high: 60, medium: 40, low: 22 };
+const CAR_RANGE = { high: 210, medium: 180, low: 150 };
+const PRESETS = [
+  ["taxi", 0x16181e],
+  ["sedan", 0xe4e8ef],
+  ["sedan", 0x9e2121],
+  ["sedan", 0x1e4a82],
+  ["sedan", 0x454d59],
+  ["pickup", 0xdbe0e8],
+  ["taxi", 0x16181e],
+  ["sedan", 0xb8bcc4],
+  ["sedan", 0x2b2f36],
+  ["pickup", 0x7a1c1c],
+  ["sedan", 0xd9c7a1],
+  ["saeta", 0xffffff],
+  ["sedan", 0x24506b],
+  ["taxi", 0x16181e],
+  ["sedan", 0xf2f2f2],
+  ["cosalta_truck", 0x144996],
+];
+
+const _dir = new THREE.Vector3();
+const IDM_A = 2.0; // comfortable acceleration (m/s²)
+const IDM_B = 3.0; // comfortable braking
+const IDM_S0 = 2.2; // standstill gap (m)
+const IDM_T = 1.25; // time headway (s)
+
+function laneOffset(e, lane) {
+  if (!e.oneway) return Math.min(2.2, e.halfW * 0.45);
+  if (e.halfW >= 4.4) return (lane ? 1 : -1) * e.halfW * 0.3;
+  return 0.5;
+}
+
+function speedFor(e) {
+  if (e.cls === "trunk" || e.cls === "primary") return 16;
+  if (e.isAve) return 14;
+  if (e.cls === "tertiary") return 11.5;
+  return 9;
 }
 
 export class TrafficManager {
-  constructor(scene, world, contactShadowTex) {
+  constructor(scene, world, contactShadowTex, opts = {}) {
     this.scene = scene;
     this.world = world;
-    this.vehicles = [];
-    this.pedestrians = [];
+    this.contactShadowTex = contactShadowTex;
+    this.camera = opts.camera || null;
+    this.vehicles = []; // active cars (the minimap reads x, z)
+    this.pool = [];
+    this.time = 0;
 
-    this.driveSegs = world.roadSegments.filter(
-      (s) => s.cls !== "service" && Math.hypot(s.bx - s.ax, s.bz - s.az) > 14
-    );
+    this.graph = buildRoadGraph(world, { centro: opts.centro || null });
+    this.signals = buildSignalVisuals(scene, this.graph, world.getHeightAt);
+    this.people = new PeopleManager(scene, world, this.graph, { contactShadowTex, camera: this.camera });
+    this.byEdge = new Map();
+    this.byNext = new Map();
+    this.quality = opts.quality || "high";
+    this.maxCars = CAR_COUNTS[this.quality];
+    this.range = CAR_RANGE[this.quality];
+    this.needInit = true;
+    this.stats = { signals: this.graph.signals.length, heads: this.signals.count, nodes: this.graph.nodes.length };
+  }
 
-    const presets = [
-      ["taxi", 0x16181e],
-      ["sedan", 0xe4e8ef],
-      ["sedan", 0x9e2121],
-      ["sedan", 0x1e4a82],
-      ["sedan", 0x454d59],
-      ["pickup", 0xdbe0e8],
-      ["saeta", 0xffffff],
-      ["cosalta_truck", 0x144996],
-    ];
-
-    const count = Math.min(26, Math.max(10, Math.floor(this.driveSegs.length / 8)));
-    for (let i = 0; i < count; i++) {
-      const [type, col] = presets[i % presets.length];
-      const mesh = createSculptedNpcCar(type, col, contactShadowTex);
-      scene.add(mesh);
-      const seg = this.driveSegs[(i * 37) % this.driveSegs.length];
-      const v = {
-        mesh,
-        type,
-        seg,
-        t: (i * 0.17) % 1,
-        dir: i % 2 === 0 || seg.oneway ? 1 : -1,
-        speed: type === "saeta" || type === "cosalta_truck" ? 8.5 : 11 + (i % 4) * 1.4,
-        x: 0,
-        z: 0,
-        yaw: 0,
-        radius: mesh.userData.radius,
-        hitPause: 0,
-      };
-      this.placeOnSegment(v);
-      this.vehicles.push(v);
-    }
-
-    // Stylized pedestrians with articulated walk bob
-    const pedColors = [0xd64545, 0x2f74b5, 0xe0a12b, 0x3a9461, 0x8d4cb8, 0x2c3340];
-    const torsoGeo = new THREE.CapsuleGeometry(0.16, 0.42, 5, 8);
-    const headGeo = new THREE.SphereGeometry(0.13, 10, 8);
-    const legGeo = new THREE.CapsuleGeometry(0.065, 0.52, 4, 8);
-
-    for (let i = 0; i < 18; i++) {
-      const pg = new THREE.Group();
-      const shirt = new THREE.Mesh(
-        torsoGeo,
-        new THREE.MeshStandardMaterial({ color: pedColors[i % pedColors.length], roughness: 0.78 })
-      );
-      shirt.position.y = 1.08;
-      const head = new THREE.Mesh(headGeo, new THREE.MeshStandardMaterial({ color: 0xd7a37e, roughness: 0.65 }));
-      head.position.y = 1.56;
-      const legMat = new THREE.MeshStandardMaterial({ color: 0x252c3a, roughness: 0.85 });
-      const legL = new THREE.Mesh(legGeo, legMat);
-      legL.position.set(-0.08, 0.36, 0);
-      const legR = new THREE.Mesh(legGeo, legMat);
-      legR.position.set(0.08, 0.36, 0);
-      pg.add(shirt, head, legL, legR);
-      scene.add(pg);
-
-      const seg = this.driveSegs[(i * 53 + 7) % this.driveSegs.length];
-      this.pedestrians.push({
-        mesh: pg,
-        legL,
-        legR,
-        phase: i * 1.3,
-        seg,
-        t: (i * 0.23) % 1,
-        dir: i % 2 === 0 ? 1 : -1,
-        side: i % 2 === 0 ? 1 : -1,
-        speed: 1.45 + (i % 3) * 0.25,
-      });
+  setQuality(key, detail) {
+    this.quality = key;
+    this.maxCars = CAR_COUNTS[key] || CAR_COUNTS.medium;
+    this.range = CAR_RANGE[key] || CAR_RANGE.medium;
+    this.signals.setRange(detail || 650);
+    this.people.setQuality(key);
+    while (this.vehicles.length > this.maxCars) {
+      const v = this.vehicles.pop();
+      v.mesh.visible = false;
+      this.pool.push(v);
     }
   }
 
-  placeOnSegment(v) {
-    const s = v.seg;
-    const dx = s.bx - s.ax;
-    const dz = s.bz - s.az;
-    const len = Math.hypot(dx, dz) || 1;
-    const tx = (dx / len) * v.dir;
-    const tz = (dz / len) * v.dir;
-    const rightX = -tz;
-    const rightZ = tx;
-    const laneOffset = Math.min(2.3, s.halfW * 0.45);
-
-    v.x = s.ax + dx * v.t + rightX * laneOffset;
-    v.z = s.az + dz * v.t + rightZ * laneOffset;
-    v.yaw = Math.atan2(-tx, -tz);
-    const y = this.world.getHeightAt(v.x, v.z);
-    v.mesh.position.set(v.x, y, v.z);
-    v.mesh.rotation.y = v.yaw;
+  makeCar(i) {
+    const [type, col] = PRESETS[i % PRESETS.length];
+    const mesh = createSculptedNpcCar(type, col, this.contactShadowTex);
+    this.scene.add(mesh);
+    const heavy = type === "saeta" || type === "cosalta_truck";
+    return {
+      id: (this.nextId = (this.nextId || 0) + 1),
+      mesh,
+      type,
+      len: mesh.userData.length,
+      radius: mesh.userData.radius,
+      tailMat: mesh.userData.tailMat,
+      heavy,
+      drive: (heavy ? 0.78 : 0.88) + Math.random() * (heavy ? 0.1 : 0.26),
+      lane: Math.random() < 0.5 ? 1 : 0,
+      edge: null,
+      next: null,
+      s: 0,
+      v: 0,
+      acc: 0,
+      x: 0,
+      z: 0,
+      y: 0,
+      yaw: 0,
+      hitPause: 0,
+      braking: false,
+      inside: null,
+    };
   }
 
-  respawnNear(entity, px, pz, minDist = 65, maxDist = 290) {
-    for (let tries = 0; tries < 24; tries++) {
-      const cand = this.driveSegs[Math.floor(Math.random() * this.driveSegs.length)];
-      const mx = (cand.ax + cand.bx) * 0.5;
-      const mz = (cand.az + cand.bz) * 0.5;
+  chooseNext(e, car) {
+    const n = e.to;
+    let total = 0;
+    const cands = [];
+    for (const o of n.out) {
+      if (!o.drivable || o === e.rev) continue;
+      const dot = o.dx * e.dx + o.dz * e.dz;
+      let w = 0.2 + Math.max(0, dot) * 2.2 + (o.isAve ? 0.5 : 0);
+      if (car && car.heavy && !o.isAve && o.cls !== "tertiary") w *= 0.35;
+      cands.push([o, w]);
+      total += w;
+    }
+    if (!cands.length) return e.rev && e.rev.drivable ? e.rev : null;
+    let r = Math.random() * total;
+    for (const [o, w] of cands) {
+      r -= w;
+      if (r <= 0) return o;
+    }
+    return cands[cands.length - 1][0];
+  }
+
+  // Put a car on a drivable edge near the player. far=true keeps it out of sight.
+  spawn(v, px, pz, minR, maxR) {
+    const cam = this.camera;
+    let fx = 0;
+    let fz = 0;
+    if (cam) {
+      cam.getWorldDirection(_dir);
+      fx = _dir.x;
+      fz = _dir.z;
+    }
+    const e = this.graph.randomEdgeNear(px, pz, minR, maxR, (e) => {
+      if (!e.drivable || e.len < 12 || this.world.getHeightAt(e.from.x, e.from.z) > 80) return false;
+      const mx = (e.from.x + e.to.x) * 0.5;
+      const mz = (e.from.z + e.to.z) * 0.5;
       const d = Math.hypot(mx - px, mz - pz);
-      if (d >= minDist && d <= maxDist) {
-        entity.seg = cand;
-        entity.t = Math.random();
-        return;
+      // close spawns only behind the camera
+      if (d < 110 && (mx - px) * fx + (mz - pz) * fz > 0) return false;
+      // more cars on the avenues and collector streets, like the real city
+      if (!e.isAve && e.cls !== "tertiary" && Math.random() < 0.45) return false;
+      const list = this.byEdge.get(e.id);
+      if (list && list.length > 2) return false;
+      return true;
+    });
+    if (!e) return false;
+    v.edge = e;
+    v.s = e.len * (0.15 + Math.random() * 0.6);
+    const list = this.byEdge.get(e.id);
+    if (list) for (const o of list) if (Math.abs(o.s - v.s) < 12) return false;
+    v.next = this.chooseNext(e, v);
+    v.v = speedFor(e) * v.drive * 0.7;
+    v.hitPause = 0;
+    v.inside = null;
+    v.dead = false;
+    v.px = undefined;
+    v.pz = undefined;
+    this.placeTarget(v);
+    v.x = v.tx;
+    v.z = v.tz;
+    v.yaw = Math.atan2(-e.dx, -e.dz);
+    v.mesh.visible = true;
+    v.mesh.position.set(v.x, this.world.getHeightAt(v.x, v.z), v.z);
+    v.mesh.rotation.y = v.yaw;
+    let l = this.byEdge.get(e.id);
+    if (!l) this.byEdge.set(e.id, (l = []));
+    l.push(v);
+    return true;
+  }
+
+  placeTarget(v) {
+    const e = v.edge;
+    const off = laneOffset(e, v.lane);
+    v.tx = e.from.x + e.dx * v.s - e.dz * off;
+    v.tz = e.from.z + e.dz * v.s + e.dx * off;
+  }
+
+  rebuildIndex() {
+    this.byEdge.clear();
+    this.byNext.clear();
+    for (const v of this.vehicles) {
+      let l = this.byEdge.get(v.edge.id);
+      if (!l) this.byEdge.set(v.edge.id, (l = []));
+      l.push(v);
+      if (v.next && v.edge.len - v.s < 40) {
+        let m = this.byNext.get(v.next.id);
+        if (!m) this.byNext.set(v.next.id, (m = []));
+        m.push(v);
       }
     }
+  }
+
+  // Would entering junction n now cut across a car already inside it?
+  conflicts(v, n) {
+    const myIn = v.edge;
+    const myOut = v.next || myIn;
+    const turning = myIn.dx * myOut.dx + myIn.dz * myOut.dz < 0.85;
+    for (const o of n.inside) {
+      if (o === v) continue;
+      // the same stream (ahead of me, going my way) is handled by car following
+      const dot = o.edge.dx * myIn.dx + o.edge.dz * myIn.dz;
+      if (dot > 0.7 && (o.edge === myIn || o.edge === myOut)) continue;
+      if (dot < -0.7 && !turning) continue; // oncoming, both straight on
+      return true;
+    }
+    return false;
+  }
+
+  // Distance to the nearest thing ahead in this car's path (and its speed).
+  leaderGap(v) {
+    let gap = Infinity;
+    let lv = 0;
+    const e = v.edge;
+    const same = this.byEdge.get(e.id);
+    if (same) {
+      for (const o of same) {
+        if (o === v || o.s < v.s || (o.s === v.s && o.id < v.id)) continue;
+        // side by side in two lanes: ignore, unless both squeeze into the same one-lane street
+        if (e.oneway && e.halfW >= 4.4 && o.lane !== v.lane) {
+          const merge = o.next === v.next && v.next && !(v.next.oneway && v.next.halfW >= 4.4) && e.len - v.s < 25;
+          if (!merge) continue;
+        }
+        const g = o.s - v.s - (o.len + v.len) * 0.5;
+        if (g < gap) {
+          gap = g;
+          lv = o.v;
+        }
+      }
+    }
+    const rest = e.len - v.s;
+    if (rest < 60 && v.next) {
+      const nxt = this.byEdge.get(v.next.id);
+      if (nxt) {
+        for (const o of nxt) {
+          if (v.next.oneway && v.next.halfW >= 4.4 && o.lane !== v.lane) continue;
+          const g = rest + o.s - (o.len + v.len) * 0.5;
+          if (g < gap) {
+            gap = g;
+            lv = o.v;
+          }
+        }
+      }
+    }
+    // cars from other approaches about to take the same street: zip in behind the nearer one
+    if (rest < 30 && v.next) {
+      const m = this.byNext.get(v.next.id);
+      if (m) {
+        for (const o of m) {
+          if (o === v || o.edge === e) continue;
+          const oRest = o.edge.len - o.s;
+          if (oRest >= rest) continue;
+          if (!o.inside && (o.v < 1 || this.graph.signalState(o.edge) === 2)) continue;
+          const g = rest - oRest - (o.len + v.len) * 0.5;
+          if (g < gap) {
+            gap = g;
+            lv = o.v;
+          }
+        }
+      }
+    }
+    return [gap, lv];
   }
 
   update(dt, px, pz, playerCar, inCar, onHit) {
+    dt = Math.min(dt, 0.1);
+    this.time += dt;
+    this.graph.setClock(this.time);
+    this.signals.update(dt, px, pz);
+
+    // top up the active list to the target count
+    if (this.needInit || this.vehicles.length < this.maxCars) {
+      let budget = this.needInit ? this.maxCars : 2;
+      while (budget-- > 0 && this.vehicles.length < this.maxCars) {
+        const v = this.pool.pop() || this.makeCar(this.vehicles.length + this.pool.length);
+        const ok = this.needInit ? this.spawn(v, px, pz, 15, this.range - 10) : this.spawn(v, px, pz, 60, this.range - 10);
+        if (ok) {
+          this.vehicles.push(v);
+          this.rebuildIndex();
+        } else {
+          v.mesh.visible = false;
+          this.pool.push(v);
+        }
+      }
+      this.needInit = false;
+    }
+    this.rebuildIndex();
+
+    // junction occupancy: who is inside each crossing right now
+    const frame = (this.frame = (this.frame || 0) + 1);
+    for (const v of this.vehicles) {
+      const rest = v.edge.len - v.s;
+      let n = null;
+      if (v.edge.to.arms >= 3 && rest < v.edge.to.R + 1.5) n = v.edge.to;
+      else if (v.edge.from.arms >= 3 && v.s < v.edge.from.R + 1.5) n = v.edge.from;
+      v.inside = n;
+      if (n) {
+        if (n.insideFrame !== frame) {
+          n.insideFrame = frame;
+          n.inside = [];
+        }
+        n.inside.push(v);
+      }
+    }
+
+    const peds = this.people.list;
+    const playerSpeed = Math.hypot(playerCar.vx || 0, playerCar.vz || 0);
+
     for (const v of this.vehicles) {
       const distPlayer = Math.hypot(v.x - px, v.z - pz);
-      if (distPlayer > 330) {
-        this.respawnNear(v, px, pz, 90, 275);
-        this.placeOnSegment(v);
+      if (distPlayer > this.range) {
+        if (!this.spawn(v, px, pz, 60, this.range - 10)) {
+          v.mesh.visible = false;
+          v.dead = true;
+        }
         continue;
       }
 
-      if (v.hitPause > 0) {
-        v.hitPause -= dt;
-      } else {
-        let slow = 1;
-        if (distPlayer < 13) {
-          const fwdX = -Math.sin(v.yaw);
-          const fwdZ = -Math.cos(v.yaw);
-          const dot = ((px - v.x) * fwdX + (pz - v.z) * fwdZ) / Math.max(1, distPlayer);
-          if (dot > 0.72) slow = 0.08;
-        }
+      const e = v.edge;
+      let v0 = speedFor(e) * v.drive;
+      const rest = e.len - v.s;
 
-        const len = Math.hypot(v.seg.bx - v.seg.ax, v.seg.bz - v.seg.az) || 1;
-        v.t += ((v.speed * slow * dt) / len) * v.dir;
-        if (v.t > 1 || v.t < 0) {
-          if (!v.seg.oneway && Math.random() < 0.35) {
-            v.dir *= -1;
-            v.t = Math.max(0, Math.min(1, v.t));
-          } else {
-            this.respawnNear(v, px, pz, 95, 270);
-          }
+      // slow down before a turn
+      if (v.next && rest < 22) {
+        const dot = v.next.dx * e.dx + v.next.dz * e.dz;
+        if (dot < 0.85) {
+          const vTurn = 4.5 + Math.max(0, dot) * 6;
+          v0 = Math.min(v0, vTurn + (v0 - vTurn) * Math.max(0, (rest - 4) / 18));
         }
-        this.placeOnSegment(v);
       }
 
+      let [gap, lv] = this.leaderGap(v);
+
+      // traffic light / give way at the stop line
+      const n = e.to;
+      if (n.arms >= 3 && v.inside !== n) {
+        const stopGap = rest - n.clear - v.len * 0.5;
+        if (stopGap > -1.5) {
+          const st = this.graph.signalState(e);
+          let stop = false;
+          if (st === 2) stop = true;
+          else if (st === 1) stop = stopGap > (v.v * v.v) / (2 * 4.5); // only if it can stop in time
+          else if (stopGap < 14 && n.insideFrame === frame && this.conflicts(v, n)) stop = true;
+          if (stop && stopGap < 80) {
+            const g = Math.max(0.05, stopGap + IDM_S0 * 0.6);
+            if (g < gap) {
+              gap = g;
+              lv = 0;
+            }
+          }
+        }
+      }
+
+      // the player and pedestrians in front of the car
+      const fx = -Math.sin(v.yaw);
+      const fz = -Math.cos(v.yaw);
+      {
+        const rx = px - v.x;
+        const rz = pz - v.z;
+        const ahead = rx * fx + rz * fz;
+        const lat = Math.abs(rx * fz - rz * fx);
+        if (ahead > 0 && ahead < 35 && lat < (inCar ? 2.4 : 1.9)) {
+          const g = ahead - v.len * 0.5 - (inCar ? 2.3 : 0.6);
+          if (g < gap) {
+            gap = g;
+            lv = inCar ? playerSpeed * 0.8 : 0;
+          }
+        }
+      }
+      for (const p of peds) {
+        if (!p.active) continue;
+        const rx = p.x - v.x;
+        const rz = p.z - v.z;
+        const ahead = rx * fx + rz * fz;
+        if (ahead <= 0 || ahead > 22) continue;
+        const lat = Math.abs(rx * fz - rz * fx);
+        if (lat < 1.6) {
+          const g = ahead - v.len * 0.5 - 0.8;
+          if (g < gap) {
+            gap = g;
+            lv = 0;
+          }
+        }
+      }
+
+      // IDM
+      let acc;
+      if (v.hitPause > 0) {
+        v.hitPause -= dt;
+        acc = -8;
+      } else {
+        const sv = v.v;
+        const sStar = IDM_S0 + Math.max(0, sv * IDM_T + (sv * (sv - lv)) / (2 * Math.sqrt(IDM_A * IDM_B)));
+        const g = Math.max(0.1, gap);
+        acc = IDM_A * (1 - Math.pow(sv / Math.max(0.5, v0), 4) - (sStar / g) * (sStar / g));
+        acc = Math.max(-9, Math.min(IDM_A, acc));
+      }
+      v.v = Math.max(0, v.v + acc * dt);
+      v.acc = acc;
+      v.s += v.v * dt;
+
+      // advance through junctions
+      let guard = 0;
+      while (v.s > v.edge.len && guard++ < 4) {
+        v.s -= v.edge.len;
+        const nx = v.next || this.chooseNext(v.edge, v);
+        if (!nx) {
+          v.dead = true;
+          break;
+        }
+        v.edge = nx;
+        v.next = this.chooseNext(nx, v);
+      }
+      if (v.dead) {
+        v.dead = false;
+        if (!this.spawn(v, px, pz, 60, this.range - 10)) v.mesh.visible = false;
+        continue;
+      }
+
+      // smooth the drawn car toward its lane point; the heading follows the motion,
+      // which rounds the corners
+      this.placeTarget(v);
+      const k = 1 - Math.exp(-dt * 7);
+      const dx = v.tx - v.x;
+      const dz = v.tz - v.z;
+      if (dx * dx + dz * dz > 100) {
+        v.x = v.tx;
+        v.z = v.tz;
+      } else {
+        v.x += dx * k;
+        v.z += dz * k;
+      }
+      const mvx = v.x - (v.px ?? v.x);
+      const mvz = v.z - (v.pz ?? v.z);
+      if (mvx * mvx + mvz * mvz > 1e-5) {
+        const want = Math.atan2(-mvx, -mvz);
+        let d = want - v.yaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        v.yaw += d * Math.min(1, dt * 9);
+      }
+      v.px = v.x;
+      v.pz = v.z;
+      v.y = this.world.getHeightAt(v.x, v.z);
+      v.mesh.position.set(v.x, v.y, v.z);
+      v.mesh.rotation.y = v.yaw;
+
+      // brake lights
+      const braking = acc < -1.2 || v.v < 0.3;
+      if (braking !== v.braking) {
+        v.braking = braking;
+        v.tailMat.color.setRGB(braking ? 3.2 : 0.48, braking ? 0.12 : 0.05, braking ? 0.08 : 0.05);
+      }
+
+      // collision with the player's car
       const carDist = Math.hypot(v.x - playerCar.x, v.z - playerCar.z);
       const minSep = v.radius + 1.45;
       if (carDist < minSep && carDist > 0.01) {
@@ -358,51 +714,24 @@ export class TrafficManager {
         const overlap = minSep - carDist;
         playerCar.x += nx * overlap * 0.7;
         playerCar.z += nz * overlap * 0.7;
-
         const impactSpeed = Math.hypot(playerCar.vx, playerCar.vz);
         playerCar.vx *= 0.58;
         playerCar.vz *= 0.58;
         v.hitPause = 2.0;
-
-        if (inCar && impactSpeed > 4.5 && onHit) {
-          onHit(impactSpeed);
-        }
+        v.v = 0;
+        if (inCar && impactSpeed > 4.5 && onHit) onHit(impactSpeed);
       }
     }
 
-    for (const p of this.pedestrians) {
-      const s = p.seg;
-      const mx = s.ax + (s.bx - s.ax) * p.t;
-      const mz = s.az + (s.bz - s.az) * p.t;
-      if (Math.hypot(mx - px, mz - pz) > 220) {
-        this.respawnNear(p, px, pz, 35, 165);
-        continue;
+    // drop cars that could not respawn (rare: nowhere to drive nearby)
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      if (!v.mesh.visible) {
+        this.vehicles.splice(i, 1);
+        this.pool.push(v);
       }
-
-      const dx = s.bx - s.ax;
-      const dz = s.bz - s.az;
-      const len = Math.hypot(dx, dz) || 1;
-      p.t += ((p.speed * dt) / len) * p.dir;
-      if (p.t > 1 || p.t < 0) {
-        p.dir *= -1;
-        p.t = Math.max(0, Math.min(1, p.t));
-      }
-
-      const tx = (dx / len) * p.dir;
-      const tz = (dz / len) * p.dir;
-      const perpX = -tz;
-      const perpZ = tx;
-      const sideWalk = s.halfW + 1.1;
-      const wx = s.ax + dx * p.t + perpX * p.side * sideWalk;
-      const wz = s.az + dz * p.t + perpZ * p.side * sideWalk;
-      const wy = this.world.getHeightAt(wx, wz);
-
-      p.phase += dt * 7.5;
-      p.legL.rotation.x = Math.sin(p.phase) * 0.42;
-      p.legR.rotation.x = -Math.sin(p.phase) * 0.42;
-
-      p.mesh.position.set(wx, wy, wz);
-      p.mesh.rotation.y = Math.atan2(-tx, -tz);
     }
+
+    this.people.update(dt, px, pz, playerCar, inCar, this.vehicles);
   }
 }

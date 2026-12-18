@@ -19,7 +19,7 @@ function getLoader() {
 
 // Keep only rotations, plus the pelvis height scaled to this body, so the clip
 // fits a skeleton whose bones have other lengths than UAL's mannequin.
-function fitClip(clip, hipScale) {
+export function fitClip(clip, hipScale) {
   const tracks = [];
   for (const t of clip.tracks) {
     const [node, prop] = t.name.split(".");
