@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { EXRLoader } from "../vendor/jsm/loaders/EXRLoader.js";
 
 function makeCanvas(w, h) {
   const c = document.createElement("canvas");
@@ -261,4 +262,55 @@ export function createEnvMap(renderer, preset = "sunset") {
   equirect.dispose();
   pmrem.dispose();
   return envTex;
+}
+
+// --- Real sky lighting: CC0 HDRIs from Poly Haven (512 px EXR copies from @pmndrs/assets) ---
+const HDRI_FILES = {
+  morning: "./assets/hdri/sunrise.exr",
+  noon: "./assets/hdri/park.exr",
+  sunset: "./assets/hdri/sunset.exr",
+  night: "./assets/hdri/night.exr",
+};
+
+const hdriCache = new Map();
+
+// Azimuth (radians, three.js equirect convention) of the brightest pixel: the HDRI's sun.
+function findHdriSunAzimuth(image) {
+  const { data, width, height } = image;
+  let best = -1;
+  let bestX = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const l = data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722;
+      if (l > best) {
+        best = l;
+        bestX = x;
+      }
+    }
+  }
+  return ((bestX + 0.5) / width - 0.5) * Math.PI * 2;
+}
+
+/**
+ * Loads the HDRI for a time-of-day preset and returns { texture, sunAzimuth }.
+ * texture is a PMREM-filtered environment map ready for scene.environment.
+ */
+export function loadHdriEnvironment(renderer, preset = "sunset") {
+  const url = HDRI_FILES[preset] || HDRI_FILES.sunset;
+  if (hdriCache.has(url)) return hdriCache.get(url);
+  const promise = new EXRLoader()
+    .setDataType(THREE.FloatType)
+    .loadAsync(url)
+    .then((tex) => {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      const sunAzimuth = findHdriSunAzimuth(tex.image);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const env = pmrem.fromEquirectangular(tex).texture;
+      pmrem.dispose();
+      tex.dispose();
+      return { texture: env, sunAzimuth };
+    });
+  hdriCache.set(url, promise);
+  return promise;
 }

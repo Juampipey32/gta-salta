@@ -37,6 +37,74 @@ function mergeGeometries(geos) {
   return merged;
 }
 
+// Spatial chunking: split city-wide geometry into tiles so the camera and the
+// sun's shadow camera only draw the tiles they actually see.
+const CHUNK_SIZE = 400;
+const chunkKeyOf = (x, z) => `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
+
+function geoCenterXZ(geo) {
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  return [(bb.min.x + bb.max.x) * 0.5, (bb.min.z + bb.max.z) * 0.5];
+}
+
+function bucketGeosByChunk(geos) {
+  const buckets = new Map();
+  for (const g of geos) {
+    const [x, z] = geoCenterXZ(g);
+    const key = chunkKeyOf(x, z);
+    let list = buckets.get(key);
+    if (!list) buckets.set(key, (list = []));
+    list.push(g);
+  }
+  return buckets;
+}
+
+// Merge geometries per tile and add one shadow-casting mesh per tile.
+function addChunkedMeshes(scene, geos, material, { cast = true, receive = true } = {}) {
+  const meshes = [];
+  for (const list of bucketGeosByChunk(geos).values()) {
+    const merged = mergeGeometries(list);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.castShadow = cast;
+    mesh.receiveShadow = receive;
+    mesh.matrixAutoUpdate = false;
+    scene.add(mesh);
+    meshes.push(mesh);
+  }
+  return meshes;
+}
+
+// One InstancedMesh per tile (and per material) so instanced trees can be culled.
+function addChunkedInstances(scene, geo, material, items, writeMatrix, { cast = true, receive = true } = {}) {
+  const buckets = new Map();
+  items.forEach((it, idx) => {
+    const key = chunkKeyOf(it.x, it.z);
+    let list = buckets.get(key);
+    if (!list) buckets.set(key, (list = []));
+    list.push([it, idx]);
+  });
+  for (const list of buckets.values()) {
+    const inst = new THREE.InstancedMesh(geo, material, list.length);
+    list.forEach(([it, idx], i) => inst.setMatrixAt(i, writeMatrix(it, idx)));
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    inst.castShadow = cast;
+    inst.receiveShadow = receive;
+    scene.add(inst);
+  }
+}
+
+// Hero landmarks are hand-built from many small meshes: let the solid ones cast shadows.
+function enableLandmarkShadows(root) {
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material || o.material.transparent || !o.material.isMeshStandardMaterial) return;
+    o.castShadow = true;
+    o.receiveShadow = true;
+  });
+}
+
 function pointSegDistSq(px, pz, ax, az, bx, bz) {
   const dx = bx - ax;
   const dz = bz - az;
@@ -672,8 +740,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
   }
 
   for (const style of Object.keys(styleWallGeos)) {
-    const merged = mergeGeometries(styleWallGeos[style]);
-    if (!merged) continue;
+    if (!styleWallGeos[style].length) continue;
     const texSet = textures.facades[style];
     const mat = new THREE.MeshStandardMaterial({
       map: texSet.map,
@@ -686,27 +753,21 @@ export function buildSaltaWorld(scene, worldData, textures) {
       metalness: style === "industrial" ? 0.3 : 0.04,
     });
     facadeMaterials[style] = mat;
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.receiveShadow = true;
-    scene.add(mesh);
+    addChunkedMeshes(scene, styleWallGeos[style], mat);
   }
 
-  const mergedFlatRoofs = mergeGeometries(flatRoofGeos);
-  if (mergedFlatRoofs) {
-    scene.add(
-      new THREE.Mesh(mergedFlatRoofs, new THREE.MeshStandardMaterial({ color: 0x45403d, roughness: 0.92 }))
-    );
+  if (flatRoofGeos.length) {
+    addChunkedMeshes(scene, flatRoofGeos, new THREE.MeshStandardMaterial({ color: 0x45403d, roughness: 0.92 }));
   }
 
-  const mergedPitchedRoofs = mergeGeometries(pitchedRoofGeos);
-  if (mergedPitchedRoofs) {
+  if (pitchedRoofGeos.length) {
     const tMat = new THREE.MeshStandardMaterial({
       map: textures.terracotta.map,
       normalMap: textures.terracotta.normalMap,
       normalScale: new THREE.Vector2(1.1, 1.1),
       roughness: 0.78,
     });
-    scene.add(new THREE.Mesh(mergedPitchedRoofs, tMat));
+    addChunkedMeshes(scene, pitchedRoofGeos, tMat);
   }
 
   // Rooftop Argentine Water Tanks (Tanques de agua)
@@ -727,6 +788,8 @@ export function buildSaltaWorld(scene, worldData, textures) {
       tankInst.setMatrixAt(idx, dummy.matrix);
     });
     tankInst.instanceMatrix.needsUpdate = true;
+    tankInst.computeBoundingSphere();
+    tankInst.castShadow = true;
     scene.add(tankInst);
   }
 
@@ -852,6 +915,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     homeTreeTrunk, homeTreeCrown, petals
   );
   scene.add(chaletGroup);
+  enableLandmarkShadows(chaletGroup);
   registerBldCollision({
     x: chaletX,
     z: chaletZ,
@@ -945,6 +1009,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
   heroLights.push({ light: gSpot, base: 18, nightAdd: 50 });
   guemesGroup.add(gSpot);
   scene.add(guemesGroup);
+  enableLandmarkShadows(guemesGroup);
 
   // 6C. CERRO SAN BERNARDO SUMMIT CROSS + ANIMATED TELEFÉRICO SAN BERNARDO
   const sbX = anchors.san_bernardo.x;
@@ -995,6 +1060,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
   sbGroup.add(mirador, crossV, crossH, crossGlow, radioTower, aviationBeacon);
   scene.add(sbGroup);
+  enableLandmarkShadows(sbGroup);
 
   // Teleférico San Bernardo cableway descending from summit toward Parque San Martín
   const tfStart = new THREE.Vector3(sbX - 18, sbY + 10, sbZ + 12);
@@ -1156,6 +1222,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
   cosGroup.add(lancerosSign, lancerosPost, yard, cosLight);
   scene.add(cosGroup);
+  enableLandmarkShadows(cosGroup);
   registerBldCollision({
     x: cosX + cosPerpX * cosSide * 4,
     z: cosZ + cosPerpZ * cosSide * 4,
@@ -1240,73 +1307,49 @@ export function buildSaltaWorld(scene, worldData, textures) {
   if (treePositions.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 3.6, 7);
     trunkGeo.translate(0, 1.8, 0);
-    const trunkInst = new THREE.InstancedMesh(
-      trunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0x4f3b2c, roughness: 0.92 }),
-      treePositions.length
-    );
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4f3b2c, roughness: 0.92 });
     const groups = {
       lapacho_pink: { list: [], color: 0xeb6cb0 },
       lapacho_yellow: { list: [], color: 0xf4c430 },
       jacaranda: { list: [], color: 0x8968d8 },
       green: { list: [], color: 0x3b7038 },
     };
+    treePositions.forEach((t) => groups[t.kind].list.push(t));
 
-    treePositions.forEach((t, idx) => {
+    addChunkedInstances(scene, trunkGeo, trunkMat, treePositions, (t, idx) => {
       dummy.position.set(t.x, t.y, t.z);
       dummy.scale.setScalar(t.scale);
       dummy.rotation.set(0, idx * 1.1, 0);
       dummy.updateMatrix();
-      trunkInst.setMatrixAt(idx, dummy.matrix);
-      groups[t.kind].list.push(t);
+      return dummy.matrix;
     });
-    trunkInst.instanceMatrix.needsUpdate = true;
-    scene.add(trunkInst);
 
     const canopyGeo = buildOrganicCanopyGeo();
     for (const g of Object.values(groups)) {
       if (!g.list.length) continue;
-      const inst = new THREE.InstancedMesh(
-        canopyGeo,
-        new THREE.MeshStandardMaterial({ color: g.color, roughness: 0.86 }),
-        g.list.length
-      );
-      g.list.forEach((t, idx) => {
+      const mat = new THREE.MeshStandardMaterial({ color: g.color, roughness: 0.86 });
+      addChunkedInstances(scene, canopyGeo, mat, g.list, (t, idx) => {
         dummy.position.set(t.x, t.y, t.z);
         dummy.scale.setScalar(t.scale);
         dummy.rotation.set(0, idx * 0.85, 0);
         dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
+        return dummy.matrix;
       });
-      inst.instanceMatrix.needsUpdate = true;
-      scene.add(inst);
     }
   }
 
   if (palmPositions.length > 0) {
     const pTrunkGeo = new THREE.CylinderGeometry(0.16, 0.28, 8.2, 7);
     pTrunkGeo.translate(0, 4.1, 0);
-    const pTrunkInst = new THREE.InstancedMesh(
-      pTrunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0x6b5845, roughness: 0.9 }),
-      palmPositions.length
-    );
-    const pFrondInst = new THREE.InstancedMesh(
-      buildPalmFrondsGeo(),
-      new THREE.MeshStandardMaterial({ color: 0x3a7335, roughness: 0.78 }),
-      palmPositions.length
-    );
-    palmPositions.forEach((p, idx) => {
+    const palmMatrix = (p, idx) => {
       dummy.position.set(p.x, p.y, p.z);
       dummy.scale.setScalar(p.scale);
       dummy.rotation.set(0, idx * 1.3, 0);
       dummy.updateMatrix();
-      pTrunkInst.setMatrixAt(idx, dummy.matrix);
-      pFrondInst.setMatrixAt(idx, dummy.matrix);
-    });
-    pTrunkInst.instanceMatrix.needsUpdate = true;
-    pFrondInst.instanceMatrix.needsUpdate = true;
-    scene.add(pTrunkInst, pFrondInst);
+      return dummy.matrix;
+    };
+    addChunkedInstances(scene, pTrunkGeo, new THREE.MeshStandardMaterial({ color: 0x6b5845, roughness: 0.9 }), palmPositions, palmMatrix);
+    addChunkedInstances(scene, buildPalmFrondsGeo(), new THREE.MeshStandardMaterial({ color: 0x3a7335, roughness: 0.78 }), palmPositions, palmMatrix);
   }
 
   // --- 8. Streetlights + Additive Night Glow Halos + Working Traffic Lights (Semáforos) ---
