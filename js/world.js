@@ -1638,47 +1638,8 @@ export function buildSaltaWorld(scene, worldData, textures) {
     routeLamps: lampPts,
   });
 
-  // Working Cycling Traffic Lights (Semáforos) at key route turns
+  // Traffic lights now live in roadgraph.js (every signalled junction, synced with the cars)
   const trafficLights = [];
-  const tlPostMat = new THREE.MeshStandardMaterial({ color: 0x1a1e26, metalness: 0.6, roughness: 0.45 });
-  for (let i = 1; i < worldData.route.steps.length - 1; i++) {
-    const st = worldData.route.steps[i];
-    const sy = getHeightAt(st.x, st.z);
-    const tlg = new THREE.Group();
-    tlg.position.set(st.x + 5.5, sy, st.z + 5.5);
-
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 6.2, 8), tlPostMat);
-    mast.position.y = 3.1;
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 4.6, 8), tlPostMat);
-    arm.rotation.z = Math.PI / 2;
-    arm.position.set(-2.3, 6.0, 0);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.35, 0.45), tlPostMat);
-    box.position.set(-4.2, 5.55, 0);
-
-    const makeLens = (yOff, mapTex) => {
-      const s = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: mapTex,
-          blending: THREE.AdditiveBlending,
-          transparent: true,
-          opacity: 0.95,
-          depthWrite: false,
-        })
-      );
-      s.position.set(-4.2, yOff, 0);
-      s.scale.set(1.6, 1.6, 1);
-      tlg.add(s);
-      return s;
-    };
-
-    const redSpr = makeLens(5.95, textures.glowRed);
-    const ambSpr = makeLens(5.55, textures.glowAmber);
-    const grnSpr = makeLens(5.15, textures.glowGreen);
-
-    tlg.add(mast, arm, box);
-    scene.add(tlg);
-    trafficLights.push({ redSpr, ambSpr, grnSpr, offset: i * 3.7 });
-  }
 
   // Route Guide Chevrons (subtle glowing GPS arrows along route)
   const routeMarkers = [];

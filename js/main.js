@@ -273,7 +273,11 @@ class GameApp {
     this.loadRealTrees();
 
     // Traffic & Minimap
-    this.traffic = new TrafficManager(this.scene, this.world, this.textures.contactShadow);
+    this.traffic = new TrafficManager(this.scene, this.world, this.textures.contactShadow, {
+      camera: this.camera,
+      centro: this.worldData.anchors?.centro,
+      quality: this.qualityKey,
+    });
     this.minimap = new Minimap($("minimap-canvas"), this.worldData);
 
     // Pooled tire drift smoke
@@ -428,6 +432,7 @@ class GameApp {
     this.camera.far = Math.max(3200, q.far);
     this.camera.updateProjectionMatrix();
     this.world?.setDetailDistance?.(q.detail);
+    this.traffic?.setQuality?.(key, q.detail);
 
     document.querySelectorAll("[data-hud-quality]").forEach((b) => {
       b.classList.toggle("active", b.dataset.hudQuality === key);
