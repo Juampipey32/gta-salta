@@ -687,3 +687,13 @@ html, body {
     height: 70px;
   }
 }
+
+.credits-note {
+  margin-top: 6px;
+  font-size: 10px;
+  opacity: 0.6;
+  line-height: 1.4;
+}
+.credits-note a {
+  color: inherit;
+}

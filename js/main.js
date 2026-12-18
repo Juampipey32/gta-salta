@@ -5,6 +5,7 @@ import { createSkySystem } from "./sky.js";
 import { createPeugeot207 } from "./peugeot207.js";
 import { createPlayerCharacter } from "./character.js";
 import { buildSaltaWorld } from "./world.js";
+import { loadTrees } from "./trees.js";
 import { VehiclePhysics } from "./vehiclePhysics.js";
 import { TrafficManager } from "./traffic.js";
 import { Minimap } from "./minimap.js";
@@ -251,6 +252,9 @@ class GameApp {
     // Player Character
     this.character = createPlayerCharacter();
     this.scene.add(this.character.group);
+    // Realistic body + walk cycle stream in after start; the simple figure stays until then.
+    this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err));
+    this.loadRealTrees();
 
     // Traffic & Minimap
     this.traffic = new TrafficManager(this.scene, this.world, this.textures.contactShadow);
@@ -358,8 +362,40 @@ class GameApp {
     });
   }
 
+  // Swap the blob trees for real ones (trunks, branches, leaf cards) once their files arrive.
+  async loadRealTrees() {
+    const data = this.world.trees;
+    if (!data || !data.positions.length) return;
+    const list = data.positions.slice();
+    // The signature lapacho in front of Los Azahares joins the set as a real tree too.
+    const [heroTrunk] = data.heroMeshes;
+    if (heroTrunk) {
+      heroTrunk.updateWorldMatrix(true, false);
+      const p = heroTrunk.getWorldPosition(new THREE.Vector3());
+      list.push({ x: p.x, y: p.y - 1.75, z: p.z, kind: "lapacho_pink", scale: 1.15 });
+    }
+    try {
+      this.trees = await loadTrees({
+        renderer: this.renderer,
+        scene: this.scene,
+        trees: list,
+        quality: this.qualityKey,
+      });
+      for (const m of data.blobMeshes) {
+        this.scene.remove(m);
+        m.dispose?.();
+      }
+      for (const m of data.heroMeshes) m.visible = false;
+      const pos = this.inCar ? this.carPhys : this.player;
+      this.trees.update(0, pos.x, pos.z);
+    } catch (err) {
+      console.warn("Árboles nuevos no cargaron, quedan los simples:", err);
+    }
+  }
+
   applyQuality(key) {
     this.qualityKey = key;
+    this.trees?.setQuality(key);
     const q = QUALITY_SETTINGS[key] || QUALITY_SETTINGS.medium;
     this.renderer.setPixelRatio(q.pixelRatio);
     this.renderer.shadowMap.enabled = q.shadows;
@@ -985,6 +1021,7 @@ class GameApp {
     });
     const tSec = now / 1000;
     this.world.update(tSec, px, pz);
+    this.trees?.update(dt, px, pz);
     this.updateSmoke(dt);
 
     // Camera + Sky + Minimap + HUD
@@ -1000,5 +1037,6 @@ class GameApp {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
-  new GameApp();
+  const app = new GameApp();
+  if (new URLSearchParams(location.search).has("debug")) window.__gta = app;
 });
