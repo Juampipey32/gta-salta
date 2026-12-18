@@ -136,6 +136,18 @@ export class PostFX {
         screenSpaceRadius: false,
       });
       ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, radiusExponent: 1, rings: 2, samples: 12 });
+      // The AO pre-pass draws every mesh as a solid shape and ignores leaf cut-outs, which
+      // shows up as squares around foliage. Leaves and far tree cards skip it.
+      const baseHide = ao._overrideVisibility.bind(ao);
+      ao._overrideVisibility = () => {
+        baseHide();
+        this.scene.traverse((o) => {
+          if (o.userData.noAO && o.visible) {
+            o.visible = false;
+            ao._visibilityCache.push(o);
+          }
+        });
+      };
       composer.addPass(ao);
       this.aoPass = ao;
     }

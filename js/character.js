@@ -1,4 +1,80 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { GLTFLoader } from "../vendor/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "../vendor/jsm/libs/meshopt_decoder.module.js";
+
+// Realistic player: MakeHuman body (CC0) exported by Dramatis, animated with the
+// Walk_Loop clip of Quaternius' Universal Animation Library (CC0). See assets/models/CREDITS.md.
+const MODEL_URL = new URL("../assets/models/hombre.glb", import.meta.url).href;
+const WALK_URL = new URL("../assets/models/caminar.glb", import.meta.url).href;
+const WALK_NATURAL_SPEED = 1.45; // m/s the walk clip covers at timeScale 1
+
+let sharedLoader = null;
+function getLoader() {
+  if (!sharedLoader) {
+    sharedLoader = new GLTFLoader();
+    sharedLoader.setMeshoptDecoder(MeshoptDecoder);
+  }
+  return sharedLoader;
+}
+
+// Keep only rotations, plus the pelvis height scaled to this body, so the clip
+// fits a skeleton whose bones have other lengths than UAL's mannequin.
+function fitClip(clip, hipScale) {
+  const tracks = [];
+  for (const t of clip.tracks) {
+    const [node, prop] = t.name.split(".");
+    if (prop === "quaternion") tracks.push(t.clone());
+    else if (prop === "position" && node === "pelvis") {
+      // UAL's root is turned -90° on X, so the pelvis' height is its local z.
+      // Scale the whole hip path to this body; the loop already walks in place.
+      const tr = t.clone();
+      const v = tr.values;
+      for (let i = 0; i < v.length; i++) v[i] *= hipScale;
+      tracks.push(tr);
+    }
+  }
+  return new THREE.AnimationClip(clip.name, clip.duration, tracks);
+}
+
+// One frozen pose of a clip at time t, as a one-key clip.
+const IDLE_PHASE = 0.0;
+function poseClip(clip, t, name) {
+  const tracks = clip.tracks.map((tr) => {
+    const v = tr.createInterpolant().evaluate(t).slice();
+    return new tr.constructor(tr.name, [0], Array.from(v));
+  });
+  return new THREE.AnimationClip(name, 0, tracks);
+}
+
+// A "jog" made from the walk: same timing, limbs swing further (slerp past the mean pose).
+const SWING_BONES = /^(thigh|calf|foot|upperarm|lowerarm)_/;
+function exaggerateClip(clip, amount, name) {
+  const out = clip.clone();
+  out.name = name;
+  const qMean = new THREE.Quaternion();
+  const q = new THREE.Quaternion();
+  for (const t of out.tracks) {
+    const [node, prop] = t.name.split(".");
+    if (prop !== "quaternion" || !SWING_BONES.test(node)) continue;
+    const v = t.values;
+    const n = v.length / 4;
+    let x = 0, y = 0, z = 0, w = 0;
+    const ref = new THREE.Quaternion(v[0], v[1], v[2], v[3]);
+    for (let i = 0; i < n; i++) {
+      q.fromArray(v, i * 4);
+      const s = q.dot(ref) < 0 ? -1 : 1;
+      x += q.x * s; y += q.y * s; z += q.z * s; w += q.w * s;
+    }
+    qMean.set(x, y, z, w).normalize();
+    for (let i = 0; i < n; i++) {
+      q.fromArray(v, i * 4);
+      const m = qMean.clone();
+      m.slerp(q, amount);
+      m.toArray(v, i * 4);
+    }
+  }
+  return out;
+}
 
 function makeFeetShadow() {
   const c = document.createElement("canvas");
@@ -128,10 +204,92 @@ export function createPlayerCharacter() {
   body.add(legL.hip, legR.hip);
 
   let walkPhase = 0;
+  let real = null; // set once the realistic model has loaded
+
+  async function loadRealistic() {
+    const loader = getLoader();
+    const [charGltf, walkGltf] = await Promise.all([loader.loadAsync(MODEL_URL), loader.loadAsync(WALK_URL)]);
+    const model = charGltf.scene;
+    model.rotation.y = Math.PI; // export faces +Z, the game's forward is -Z
+    let pelvis = null;
+    model.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        o.frustumCulled = false; // skinned bounds don't follow the animation
+        const m = o.material;
+        if (m && m.isMeshStandardMaterial) {
+          if (/body/.test(o.name)) m.roughness = 0.55;
+          m.envMapIntensity = 0.8;
+        }
+      }
+      if (o.isBone && o.name === "pelvis") pelvis = o;
+    });
+
+    // Scale the clip's hip motion to this body's hip height
+    let walkSrc = walkGltf.animations.find((a) => a.name === "Walk_Loop") || walkGltf.animations[0];
+    let ualHip = 1;
+    walkGltf.scene.traverse((o) => { if (o.name === "pelvis") ualHip = o.position.length() || 1; });
+    const hipScale = pelvis ? pelvis.position.length() / ualHip : 1;
+    const walk = fitClip(walkSrc, hipScale);
+    const jog = exaggerateClip(walk, 1.45, "Jog");
+
+    const mixer = new THREE.AnimationMixer(model);
+    // Idle: the two foot-contact poses of the walk blended half and half, so the
+    // legs come together and the arms hang. A slow breath rides on top.
+    const idleA = poseClip(walk, IDLE_PHASE * walk.duration, "IdleA");
+    const idleB = poseClip(walk, (IDLE_PHASE + 0.5) * walk.duration, "IdleB");
+    const actions = {
+      walk: mixer.clipAction(walk),
+      jog: mixer.clipAction(jog),
+      idleA: mixer.clipAction(idleA),
+      idleB: mixer.clipAction(idleB),
+    };
+    for (const a of Object.values(actions)) {
+      a.play();
+      a.setEffectiveWeight(0);
+    }
+    actions.jog.syncWith(actions.walk);
+
+    let spine = null;
+    model.traverse((o) => { if (o.isBone && o.name === "spine_03") spine = o; });
+
+    body.visible = false;
+    root.add(model);
+    real = { model, mixer, actions, spine, w: { idle: 1, walk: 0, jog: 0 }, breath: 0 };
+  }
+
+  function updateRealistic(dt, speed, isGrounded, running) {
+    const r = real;
+    const moving = speed > 0.25;
+    const target = { idle: moving ? 0 : 1, walk: moving && !running ? 1 : 0, jog: moving && running ? 1 : 0 };
+    const k = 1 - Math.exp(-dt * 9);
+    for (const key of ["idle", "walk", "jog"]) r.w[key] += (target[key] - r.w[key]) * k;
+    r.actions.idleA.setEffectiveWeight(r.w.idle * 0.5);
+    r.actions.idleB.setEffectiveWeight(r.w.idle * 0.5);
+    r.actions.walk.setEffectiveWeight(r.w.walk);
+    r.actions.jog.setEffectiveWeight(r.w.jog);
+    // Match the stride to the ground speed (the walk clip covers ~1.45 m/s)
+    const scale = moving ? THREE.MathUtils.clamp(speed / WALK_NATURAL_SPEED, 0.6, running ? 2.6 : 2.2) : 1;
+    r.actions.walk.timeScale = isGrounded ? scale : 0.15;
+    r.actions.jog.timeScale = isGrounded ? scale : 0.15;
+    r.mixer.update(dt);
+    // lean into a run, breathe when still (applied after the mixer)
+    r.breath += dt;
+    if (r.spine) r.spine.rotateX((running && moving ? 0.12 : 0.02) * (r.w.jog + r.w.walk * 0.3) + Math.sin(r.breath * 1.9) * 0.012 * r.w.idle);
+  }
 
   return {
     group: root,
+    loadRealistic,
+    get isRealistic() {
+      return !!real;
+    },
     update(dt, speed, isGrounded, running) {
+      if (real) {
+        updateRealistic(dt, speed, isGrounded, running);
+        return;
+      }
       if (speed > 0.25) {
         const freq = running ? 11.8 : 7.6;
         walkPhase += dt * freq;

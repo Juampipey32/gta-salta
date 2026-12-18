@@ -85,8 +85,10 @@ function addChunkedInstances(scene, geo, material, items, writeMatrix, { cast = 
     if (!list) buckets.set(key, (list = []));
     list.push([it, idx]);
   });
+  const created = [];
   for (const list of buckets.values()) {
     const inst = new THREE.InstancedMesh(geo, material, list.length);
+    created.push(inst);
     list.forEach(([it, idx], i) => inst.setMatrixAt(i, writeMatrix(it, idx)));
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
@@ -94,6 +96,7 @@ function addChunkedInstances(scene, geo, material, items, writeMatrix, { cast = 
     inst.receiveShadow = receive;
     scene.add(inst);
   }
+  return created;
 }
 
 // Hero landmarks are hand-built from many small meshes: let the solid ones cast shadows.
@@ -1303,6 +1306,8 @@ export function buildSaltaWorld(scene, worldData, textures) {
   }
 
   const dummy = new THREE.Object3D();
+  // Blob trees stay as the instant fallback; js/trees.js swaps them for real trees once loaded.
+  const blobTreeMeshes = [];
 
   if (treePositions.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 3.6, 7);
@@ -1316,25 +1321,25 @@ export function buildSaltaWorld(scene, worldData, textures) {
     };
     treePositions.forEach((t) => groups[t.kind].list.push(t));
 
-    addChunkedInstances(scene, trunkGeo, trunkMat, treePositions, (t, idx) => {
+    blobTreeMeshes.push(...addChunkedInstances(scene, trunkGeo, trunkMat, treePositions, (t, idx) => {
       dummy.position.set(t.x, t.y, t.z);
       dummy.scale.setScalar(t.scale);
       dummy.rotation.set(0, idx * 1.1, 0);
       dummy.updateMatrix();
       return dummy.matrix;
-    });
+    }));
 
     const canopyGeo = buildOrganicCanopyGeo();
     for (const g of Object.values(groups)) {
       if (!g.list.length) continue;
       const mat = new THREE.MeshStandardMaterial({ color: g.color, roughness: 0.86 });
-      addChunkedInstances(scene, canopyGeo, mat, g.list, (t, idx) => {
+      blobTreeMeshes.push(...addChunkedInstances(scene, canopyGeo, mat, g.list, (t, idx) => {
         dummy.position.set(t.x, t.y, t.z);
         dummy.scale.setScalar(t.scale);
         dummy.rotation.set(0, idx * 0.85, 0);
         dummy.updateMatrix();
         return dummy.matrix;
-      });
+      }));
     }
   }
 
@@ -1589,6 +1594,11 @@ export function buildSaltaWorld(scene, worldData, textures) {
     getStreetInfoAt,
     resolveBuildingCollision,
     roadSegments,
+    trees: {
+      positions: treePositions,
+      blobMeshes: blobTreeMeshes,
+      heroMeshes: [homeTreeTrunk, homeTreeCrown],
+    },
     spawnCarPos,
     spawnPlayerPos,
     missionTarget: { x: targetX, z: targetZ, y: targetY, radius: 6.5 },
