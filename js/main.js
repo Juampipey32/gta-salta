@@ -95,6 +95,15 @@ const QUALITY_SETTINGS = {
 const isTouchDevice = () =>
   "ontouchstart" in window || navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches;
 
+const SENS_KEY = "gta-salta-sensibilidad";
+const loadMouseSens = () => {
+  const v = parseFloat(localStorage.getItem(SENS_KEY));
+  return Number.isFinite(v) ? Math.min(3, Math.max(0.2, v)) : 1;
+};
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const MOUSE_YAW = 0.0026; // radians per pixel at sensitivity 1
+const MOUSE_PITCH = 0.0018;
+
 class GameApp {
   constructor() {
     this.canvas = $("world");
@@ -123,6 +132,13 @@ class GameApp {
     this.camOrbitYaw = 0;
     this.camOrbitPitch = 0.22;
     this.shake = 0;
+    // On foot the camera has its own world yaw, so turning the character never drags the camera
+    this.camYaw = 0;
+    this.camTarget = null;
+    this.lastMouseLook = -1e9;
+    this.playerVel = { x: 0, z: 0 };
+    this.mouseSens = loadMouseSens();
+    this.autoQuality = { on: !/[?&](debug|noauto)\b/.test(location.search), t0: 0, frames: 0, acc: 0, until: 0 };
 
     this.missionState = "get_in_car"; // get_in_car | drive | free_roam | completed
     this.missionTimeLeft = 360;
@@ -448,6 +464,9 @@ class GameApp {
     this.seenMilestones.clear();
     $("mission-modal").hidden = true;
     this.camOrbitYaw = 0;
+    this.camYaw = this.player.yaw;
+    this.camTarget = null;
+    this.playerVel.x = this.playerVel.z = 0;
     this.syncTouchVisibility();
   }
 
@@ -466,6 +485,9 @@ class GameApp {
       this.player.y = this.world.getHeightAt(resolved.x, resolved.z);
       this.player.vy = 0;
       this.player.yaw = this.carPhys.yaw;
+      this.camYaw = this.carPhys.yaw + this.camOrbitYaw;
+      this.camTarget = null;
+      this.playerVel.x = this.playerVel.z = 0;
       this.inCar = false;
       this.peugeot.setDriverVisible(false);
       this.character.group.visible = true;
@@ -476,7 +498,7 @@ class GameApp {
         this.inCar = true;
         this.peugeot.setDriverVisible(true);
         this.character.group.visible = false;
-        this.camOrbitYaw = 0;
+        this.camOrbitYaw = wrapAngle(this.camYaw - this.carPhys.yaw);
         this.audio.playDoor();
         if (this.missionState === "get_in_car") {
           this.missionState = "drive";
@@ -542,10 +564,16 @@ class GameApp {
       this.camera.updateProjectionMatrix();
     });
 
+    const GAME_KEYS = new Set(["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"]);
     window.addEventListener("keydown", (e) => {
       if (!this.started) return;
+      if (e.target instanceof HTMLInputElement) return;
       const code = e.code;
+      // A HUD button clicked earlier keeps focus; Space/Enter would press it again
+      if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+      if (GAME_KEYS.has(code)) e.preventDefault();
       this.keys.add(code);
+      if (e.repeat) return; // holding F/C/L/T/Q must not toggle again and again
 
       if (code === "KeyF") this.toggleVehicle();
       else if (code === "KeyC") {
@@ -575,8 +603,24 @@ class GameApp {
     window.addEventListener("keyup", (e) => {
       this.keys.delete(e.code);
     });
+    // Keys released while the window had no focus never send keyup: forget them
+    const clearKeys = () => this.keys.clear();
+    window.addEventListener("blur", clearKeys);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) clearKeys();
+    });
 
-    // Mouse / Touch drag on canvas to orbit camera
+    // Mouse look: click the game to capture the mouse (Esc frees it); dragging still works
+    const look = (dx, dy) => {
+      dx = Math.max(-250, Math.min(250, dx));
+      dy = Math.max(-250, Math.min(250, dy));
+      const k = this.mouseSens;
+      if (this.inCar) this.camOrbitYaw -= dx * MOUSE_YAW * k;
+      else this.camYaw -= dx * MOUSE_YAW * k;
+      this.camOrbitPitch = Math.max(0.04, Math.min(0.85, this.camOrbitPitch + dy * MOUSE_PITCH * k));
+      this.lastMouseLook = performance.now();
+    };
+    const locked = () => document.pointerLockElement === this.canvas;
     let dragging = false;
     let dragPid = null;
     let lastX = 0;
@@ -584,23 +628,57 @@ class GameApp {
     this.canvas.addEventListener("pointerdown", (e) => {
       if (!this.started) return;
       this.audio.init();
+      if (e.pointerType === "mouse" && !locked() && this.canvas.requestPointerLock) {
+        try {
+          const p = this.canvas.requestPointerLock({ unadjustedMovement: true });
+          if (p && p.catch) p.catch(() => this.canvas.requestPointerLock()?.catch?.(() => {}));
+        } catch {
+          /* drag fallback below */
+        }
+      }
       dragging = true;
       dragPid = e.pointerId;
       lastX = e.clientX;
       lastY = e.clientY;
     });
     window.addEventListener("pointermove", (e) => {
+      if (locked()) {
+        look(e.movementX, e.movementY);
+        return;
+      }
       if (!dragging || e.pointerId !== dragPid) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      this.camOrbitYaw -= dx * 0.0055;
-      this.camOrbitPitch = Math.max(0.04, Math.min(0.85, this.camOrbitPitch + dy * 0.004));
+      look(dx, dy);
     });
-    window.addEventListener("pointerup", (e) => {
+    const endDrag = (e) => {
       if (e.pointerId === dragPid) dragging = false;
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    let lockHintShown = false;
+    document.addEventListener("pointerlockchange", () => {
+      if (locked() && !lockHintShown) {
+        lockHintShown = true;
+        this.showToast("Mové el mouse para mirar · Esc para soltarlo", 2600);
+      }
     });
+
+    // Mouse sensitivity slider (saved in this browser)
+    const sens = $("sens-range");
+    if (sens) {
+      const label = $("sens-value");
+      sens.value = String(this.mouseSens);
+      label.textContent = this.mouseSens.toFixed(1);
+      sens.addEventListener("input", () => {
+        this.mouseSens = parseFloat(sens.value);
+        label.textContent = this.mouseSens.toFixed(1);
+        localStorage.setItem(SENS_KEY, String(this.mouseSens));
+      });
+      sens.addEventListener("change", () => sens.blur());
+    }
 
     // HUD Buttons
     $("btn-menu-toggle").addEventListener("click", () => {
@@ -625,7 +703,10 @@ class GameApp {
       btn.addEventListener("click", () => this.applyTimeOfDay(btn.dataset.hudTime));
     });
     document.querySelectorAll("[data-hud-quality]").forEach((btn) => {
-      btn.addEventListener("click", () => this.applyQuality(btn.dataset.hudQuality));
+      btn.addEventListener("click", () => {
+        this.autoQuality.on = false;
+        this.applyQuality(btn.dataset.hudQuality);
+      });
     });
     $("btn-toggle-touch").addEventListener("click", () => {
       this.touchEnabled = !this.touchEnabled;
@@ -765,35 +846,41 @@ class GameApp {
     const running = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touchState.sprint;
     const maxSpeed = running ? 8.6 : 4.5;
 
+    // Directions are relative to the camera, which turns on its own (mouse), not with the character
+    let wishX = 0;
+    let wishZ = 0;
     if (inputLen > 0.1) {
       mx /= Math.max(1, inputLen);
       mz /= Math.max(1, inputLen);
+      const sin = Math.sin(this.camYaw);
+      const cos = Math.cos(this.camYaw);
+      wishX = (mx * cos + mz * sin) * maxSpeed;
+      wishZ = (-mx * sin + mz * cos) * maxSpeed;
+    }
+    // Ease speed in and out instead of starting and stopping dead
+    const accel = 1 - Math.exp(-(inputLen > 0.1 ? 9 : 12) * dt);
+    const v = this.playerVel;
+    v.x += (wishX - v.x) * accel;
+    v.z += (wishZ - v.z) * accel;
+    this.player.x += v.x * dt;
+    this.player.z += v.z * dt;
+    const spd = Math.hypot(v.x, v.z);
+    this.player.speed = spd;
 
-      // Move relative to camera yaw
-      const camYaw = this.player.yaw + this.camOrbitYaw;
-      const sin = Math.sin(camYaw);
-      const cos = Math.cos(camYaw);
-      const worldMoveX = mx * cos + mz * sin;
-      const worldMoveZ = -mx * sin + mz * cos;
-
-      this.player.x += worldMoveX * maxSpeed * dt;
-      this.player.z += worldMoveZ * maxSpeed * dt;
-
-      const targetYaw = Math.atan2(-worldMoveX, -worldMoveZ);
-      let diff = targetYaw - this.player.yaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.player.yaw += diff * Math.min(1, dt * 10);
-      this.player.speed = maxSpeed;
-
-      // Gradually center orbit offset when moving
-      this.camOrbitYaw *= Math.exp(-2.2 * dt);
-    } else {
-      this.player.speed = 0;
+    if (inputLen > 0.1) {
+      const targetYaw = Math.atan2(-wishX, -wishZ);
+      this.player.yaw += wrapAngle(targetYaw - this.player.yaw) * (1 - Math.exp(-11 * dt));
+      // Walking forward with no mouse input lets the camera drift back behind the character
+      const forwardness = Math.max(0, -mz);
+      if (forwardness > 0 && performance.now() - this.lastMouseLook > 1500) {
+        this.camYaw += wrapAngle(this.player.yaw - this.camYaw) * (1 - Math.exp(-1.6 * forwardness * dt));
+      }
     }
 
     // Collide on foot with buildings and parked Peugeot 207
     const bCol = this.world.resolveBuildingCollision(this.player.x, this.player.z, 0.45);
+    if (Math.abs(bCol.x - this.player.x) > 1e-4) v.x *= 0.5;
+    if (Math.abs(bCol.z - this.player.z) > 1e-4) v.z *= 0.5;
     this.player.x = bCol.x;
     this.player.z = bCol.z;
 
@@ -873,6 +960,11 @@ class GameApp {
       return;
     }
 
+    if (!this.inCar) {
+      this.updateFootCamera(dt, px, py, pz);
+      return;
+    }
+
     const dist = this.inCar ? (this.camMode === 1 ? 11.2 : 7.2) : 4.5;
     const height = this.inCar ? (this.camMode === 1 ? 4.3 : 2.7) : 2.1;
     const camYaw = pyaw + this.camOrbitYaw;
@@ -903,6 +995,35 @@ class GameApp {
       py + (this.inCar ? 1.05 : 1.35),
       pz - Math.cos(pyaw) * lookAhead
     );
+  }
+
+  // Third-person camera on foot: the mouse turns it directly (no lag), and only the point it
+  // follows is smoothed, so walking looks fluid while aiming stays responsive.
+  updateFootCamera(dt, px, py, pz) {
+    let t = this.camTarget;
+    if (!t || Math.hypot(px - t.x, pz - t.z) > 8) {
+      t = this.camTarget = { x: px, y: py, z: pz, camY: null };
+    }
+    const a = 1 - Math.exp(-14 * dt);
+    t.x += (px - t.x) * a;
+    t.z += (pz - t.z) * a;
+    t.y += (py - t.y) * (1 - Math.exp(-9 * dt));
+
+    const dist = 4.6;
+    const height = 2.0;
+    const cx = t.x + Math.sin(this.camYaw) * dist;
+    const cz = t.z + Math.cos(this.camYaw) * dist;
+    const minGround = this.world.getHeightAt(cx, cz) + 0.9;
+    const wantY = Math.max(minGround, t.y + height + (this.camOrbitPitch - 0.22) * 4.5);
+    t.camY = t.camY == null ? wantY : t.camY + (wantY - t.camY) * (1 - Math.exp(-10 * dt));
+
+    this.camera.position.set(cx, Math.max(minGround, t.camY), cz);
+    if (this.shake > 0.005) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+      this.shake *= Math.exp(-9 * dt);
+    }
+    this.camera.lookAt(t.x, t.y + 1.35, t.z);
   }
 
   updateMissionAndHud(px, pz, stInfo, dt) {
@@ -974,18 +1095,54 @@ class GameApp {
     $("hud-health-fill").style.width = `${Math.round(this.carPhys.health)}%`;
   }
 
-  loop(now) {
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
-    this.lastTime = now;
-
-    if (this.inCar) {
-      this.stepVehicle(dt);
-    } else {
-      // Gently settle parked car if coasting
-      this.carPhys.step(dt, { throttle: 0, brake: 0.4, steer: 0, handbrake: true });
-      this.audio.updateVehicle(false, 0, 0, 0);
-      this.stepPlayerOnFoot(dt);
+  // If the PC can't keep up during the first minute, step quality down once so it plays smoothly
+  watchFrameRate(rawDt, now) {
+    const aq = this.autoQuality;
+    if (!aq.on || document.hidden || rawDt > 0.5) return;
+    if (!aq.until) {
+      aq.until = now + 60000;
+      aq.t0 = now + 4000; // skip shader warm-up
+      return;
     }
+    if (now > aq.until) {
+      aq.on = false;
+      return;
+    }
+    if (now < aq.t0) return;
+    aq.frames++;
+    aq.acc += rawDt;
+    if (aq.acc < 4) return;
+    const fps = aq.frames / aq.acc;
+    aq.frames = 0;
+    aq.acc = 0;
+    const next = this.qualityKey === "high" && fps < 32 ? "medium" : this.qualityKey === "medium" && fps < 26 ? "low" : null;
+    if (next) {
+      this.applyQuality(next);
+      document.querySelectorAll("[data-quality]").forEach((b) => b.classList.toggle("active", b.dataset.quality === next));
+      this.showToast(`Bajé la calidad a ${next === "medium" ? "Media" : "Rápida"} para que vaya fluido (podés cambiarla en el menú)`, 4200);
+      aq.t0 = now + 3000;
+    }
+  }
+
+  loop(now) {
+    const rawDt = (now - this.lastTime) / 1000;
+    // Up to 0.1 s per frame so a slow PC doesn't play in slow motion; physics runs in small steps
+    const dt = Math.min(0.1, Math.max(0.001, rawDt));
+    this.lastTime = now;
+    this.watchFrameRate(rawDt, now);
+
+    const steps = Math.ceil(dt / 0.034);
+    const sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      if (this.inCar) {
+        this.stepVehicle(sdt);
+      } else {
+        // Gently settle parked car if coasting
+        this.carPhys.step(sdt, { throttle: 0, brake: 0.4, steer: 0, handbrake: true });
+        this.stepPlayerOnFoot(sdt);
+      }
+    }
+    if (!this.inCar) this.audio.updateVehicle(false, 0, 0, 0);
 
     // Sync Peugeot 207 visual transform + wheels + suspension
     this.peugeot.group.position.set(this.carPhys.x, this.carPhys.y, this.carPhys.z);
