@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { buildStreets } from "./streets.js";
 
 function mergeGeometries(geos) {
   if (!geos.length) return null;
@@ -11,6 +12,13 @@ function mergeGeometries(geos) {
   const posArr = new Float32Array(totalVerts * 3);
   const normArr = new Float32Array(totalVerts * 3);
   const uvArr = new Float32Array(totalVerts * 2);
+  // optional per-building attributes (tint + window seed), kept only if every piece has them
+  const extras = ["color", "bseed"]
+    .filter((name) => nonIndexed.every((g) => g.attributes[name]))
+    .map((name) => {
+      const size = nonIndexed[0].attributes[name].itemSize;
+      return { name, size, arr: new Float32Array(totalVerts * size), off: 0 };
+    });
 
   let offset3 = 0;
   let offset2 = 0;
@@ -24,6 +32,10 @@ function mergeGeometries(geos) {
     posArr.set(pos, offset3);
     normArr.set(norm, offset3);
     if (uv) uvArr.set(uv, offset2);
+    for (const ex of extras) {
+      ex.arr.set(g.attributes[ex.name].array, ex.off);
+      ex.off += count * ex.size;
+    }
     offset3 += count * 3;
     offset2 += count * 2;
     g.dispose();
@@ -33,6 +45,7 @@ function mergeGeometries(geos) {
   merged.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
   merged.setAttribute("normal", new THREE.BufferAttribute(normArr, 3));
   merged.setAttribute("uv", new THREE.BufferAttribute(uvArr, 2));
+  for (const ex of extras) merged.setAttribute(ex.name, new THREE.BufferAttribute(ex.arr, ex.size));
   merged.computeBoundingSphere();
   return merged;
 }
@@ -239,6 +252,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
   const posAttr = terrainGeo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
   const cValley = new THREE.Color(0x52574b);
+  const cUrban = new THREE.Color(0x8a7b66);
   const cHill = new THREE.Color(0x376634);
   const cPeak = new THREE.Color(0x75523b);
   const tmpColor = new THREE.Color();
@@ -249,8 +263,11 @@ export function buildSaltaWorld(scene, worldData, textures) {
     const h = getHeightAt(vx, vz);
     posAttr.setY(i, h - 0.14);
 
-    if (h < 28) {
-      tmpColor.copy(cValley).lerp(cHill, Math.max(0, (h - 8) / 24) * 0.5);
+    if (h < 40) {
+      // dry, dusty urban ground (Salta's lots are dirt and gravel, not lawn)
+      tmpColor.copy(cUrban).lerp(cValley, Math.max(0, (h - 26) / 14));
+    } else if (h < 50) {
+      tmpColor.copy(cValley).lerp(cHill, (h - 40) / 10 * 0.5);
     } else if (h < 135) {
       tmpColor.copy(cHill).lerp(cPeak, (h - 28) / 150);
     } else {
@@ -278,7 +295,56 @@ export function buildSaltaWorld(scene, worldData, textures) {
   scene.add(terrainMesh);
 
   // --- 3. Parks & Plazas ---
+  const drapeOnGround = (geo) => {
+    const src = geo.index ? geo.toNonIndexed() : geo;
+    const P = src.attributes.position.array;
+    const out = [];
+    const MAX_EDGE = 14;
+    const stack = [];
+    for (let i = 0; i < P.length; i += 9) stack.push([P[i], P[i + 2], P[i + 3], P[i + 5], P[i + 6], P[i + 8]]);
+    while (stack.length) {
+      const t = stack.pop();
+      const e0 = Math.hypot(t[2] - t[0], t[3] - t[1]);
+      const e1 = Math.hypot(t[4] - t[2], t[5] - t[3]);
+      const e2 = Math.hypot(t[0] - t[4], t[1] - t[5]);
+      const m = Math.max(e0, e1, e2);
+      if (m <= MAX_EDGE || out.length > 600000) {
+        out.push(t);
+        continue;
+      }
+      // split the longest edge in two
+      let a, b, c;
+      if (m === e0) [a, b, c] = [[t[0], t[1]], [t[2], t[3]], [t[4], t[5]]];
+      else if (m === e1) [a, b, c] = [[t[2], t[3]], [t[4], t[5]], [t[0], t[1]]];
+      else [a, b, c] = [[t[4], t[5]], [t[0], t[1]], [t[2], t[3]]];
+      const mx = (a[0] + b[0]) * 0.5, mz = (a[1] + b[1]) * 0.5;
+      stack.push([a[0], a[1], mx, mz, c[0], c[1]], [mx, mz, b[0], b[1], c[0], c[1]]);
+    }
+    const pos = new Float32Array(out.length * 9);
+    const uv = new Float32Array(out.length * 6);
+    out.forEach((t, k) => {
+      for (let v = 0; v < 3; v++) {
+        const x = t[v * 2], z = t[v * 2 + 1];
+        pos.set([x, getHeightAt(x, z) + 0.01, z], k * 9 + v * 3);
+        uv.set([x / 6, z / 6], k * 6 + v * 2);
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    // keep faces pointing up
+    const n = g.attributes.normal;
+    if (n.count && n.getY(0) < 0) {
+      for (let k = 0; k < pos.length; k += 9) {
+        for (let j = 0; j < 3; j++) { const tmp = pos[k + 3 + j]; pos[k + 3 + j] = pos[k + 6 + j]; pos[k + 6 + j] = tmp; }
+      }
+      g.computeVertexNormals();
+    }
+    return g;
+  };
   const parkGeos = [];
+  const parkPolys = [];
   for (const park of worldData.parks || []) {
     const pts = park.pts;
     if (pts.length < 3) continue;
@@ -289,6 +355,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
       if (p[1] < minZ) minZ = p[1];
       if (p[1] > maxZ) maxZ = p[1];
     }
+    parkPolys.push({ pts, minX, maxX, minZ, maxZ });
     if (maxX - minX > 700 || maxZ - minZ > 700) continue;
     const shape = new THREE.Shape();
     shape.moveTo(pts[0][0], -pts[0][1]);
@@ -296,9 +363,9 @@ export function buildSaltaWorld(scene, worldData, textures) {
     shape.closePath();
     const g = new THREE.ShapeGeometry(shape);
     g.rotateX(-Math.PI / 2);
-    const avgY = getHeightAt((minX + maxX) * 0.5, (minZ + maxZ) * 0.5) - 0.05;
-    g.translate(0, avgY, 0);
-    parkGeos.push(g);
+    // split big triangles and follow the ground at every vertex, so a sloped plaza
+    // neither covers the street beside it nor sinks under the terrain
+    parkGeos.push(drapeOnGround(g));
   }
   const mergedParks = mergeGeometries(parkGeos);
   if (mergedParks) {
@@ -308,6 +375,10 @@ export function buildSaltaWorld(scene, worldData, textures) {
         color: 0x3f753a,
         map: textures.terrain.map,
         roughness: 0.9,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        side: THREE.DoubleSide,
       })
     );
     parkMesh.receiveShadow = true;
@@ -385,7 +456,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
       if (i < dense.length - 1) {
         const base = i * 2;
-        indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
       }
     }
 
@@ -399,6 +470,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
   const aveGeos = [];
   const streetGeos = [];
+  const streetRoads = [];
   for (const road of worldData.roads) {
     const isAve = avenueClasses.has(road.cls);
     const halfW =
@@ -412,7 +484,15 @@ export function buildSaltaWorld(scene, worldData, textures) {
         ? 2.9
         : 3.9;
 
-    const geo = buildRoadRibbonGeo(road.pts, halfW, isAve ? 0.085 : 0.045);
+    const yBias = isAve ? 0.085 : 0.045;
+    const geo = buildRoadRibbonGeo(road.pts, halfW, yBias);
+    streetRoads.push({
+      pts: road.pts,
+      halfW,
+      cls: road.cls,
+      yBias,
+      sidewalk: road.cls === "service" ? 0 : isAve ? 3.2 : 2.6,
+    });
     if (geo) {
       if (isAve) aveGeos.push(geo);
       else streetGeos.push(geo);
@@ -549,6 +629,79 @@ export function buildSaltaWorld(scene, worldData, textures) {
     }
   };
 
+  // Per-building paint colour and window seed, so neighbours don't look copy-pasted
+  const STYLE_TINTS = {
+    colonial: [[1, 1, 1], [1.0, 0.93, 0.8], [1.02, 0.86, 0.66], [1.0, 0.9, 0.84], [0.94, 0.96, 1.0], [0.96, 0.96, 0.9], [0.92, 0.98, 0.86]],
+    commercial: [[1, 1, 1], [0.92, 0.92, 0.94], [1.04, 1.0, 0.94], [0.86, 0.88, 0.92], [1.0, 0.95, 0.88]],
+    chalet: [[1, 1, 1], [1.02, 0.97, 0.88], [0.98, 0.92, 0.84], [0.95, 0.96, 0.98]],
+    industrial: [[1, 1, 1], [0.9, 0.92, 0.95], [0.96, 0.94, 0.9]],
+  };
+  const tagBuilding = (geo, style, r) => {
+    const tints = STYLE_TINTS[style] || STYLE_TINTS.commercial;
+    const t = tints[Math.floor(r() * tints.length)];
+    const l = 0.86 + r() * 0.2;
+    const seed = r() * 97.0;
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    const sd = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      col[i * 3] = t[0] * l;
+      col[i * 3 + 1] = t[1] * l;
+      col[i * 3 + 2] = t[2] * l;
+      sd[i] = seed;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    geo.setAttribute("bseed", new THREE.BufferAttribute(sd, 1));
+  };
+
+  // Does an oriented rectangle overlap any existing building? (separating-axis test)
+  const rectCorners = (x, z, hx, hz, c, sn) => [
+    [x + c * hx - sn * hz, z + sn * hx + c * hz],
+    [x - c * hx - sn * hz, z - sn * hx + c * hz],
+    [x - c * hx + sn * hz, z - sn * hx - c * hz],
+    [x + c * hx + sn * hz, z + sn * hx - c * hz],
+  ];
+  const projOverlap = (A, B, ax, az) => {
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const p of A) { const v = p[0] * ax + p[1] * az; if (v < a0) a0 = v; if (v > a1) a1 = v; }
+    for (const p of B) { const v = p[0] * ax + p[1] * az; if (v < b0) b0 = v; if (v > b1) b1 = v; }
+    return a1 > b0 && b1 > a0;
+  };
+  const overlapsBuildingRect = (x, z, hx, hz, yaw) => {
+    const c = Math.cos(-yaw), sn = Math.sin(-yaw);
+    const A = rectCorners(x, z, hx, hz, c, sn);
+    const r = Math.hypot(hx, hz);
+    const gx = Math.floor(x / BLD_CELL);
+    const gz = Math.floor(z / BLD_CELL);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = buildingGrid.get(`${gx + ox},${gz + oz}`);
+        if (!list) continue;
+        for (const b of list) {
+          if (Math.hypot(x - b.x, z - b.z) > r + b.radius) continue;
+          const B = rectCorners(b.x, b.z, b.hx, b.hz, b.cos, b.sin);
+          if (
+            projOverlap(A, B, c, sn) && projOverlap(A, B, -sn, c) &&
+            projOverlap(A, B, b.cos, b.sin) && projOverlap(A, B, -b.sin, b.cos)
+          ) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const inPark = (x, z) => {
+    for (const pk of parkPolys) {
+      if (x < pk.minX || x > pk.maxX || z < pk.minZ || z > pk.maxZ) continue;
+      let inside = false;
+      const P = pk.pts;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        if ((P[i][1] > z) !== (P[j][1] > z) && x < ((P[j][0] - P[i][0]) * (z - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) inside = !inside;
+      }
+      if (inside) return true;
+    }
+    return false;
+  };
+
   const addBoxBuilding = (cx, cz, w, d, h, yaw, style, rand) => {
     const baseY = getHeightAt(cx, cz) - 0.45;
     const box = new THREE.BoxGeometry(w, h, d);
@@ -571,6 +724,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     box.translate(0, h * 0.5, 0);
     if (yaw !== 0) box.rotateY(yaw);
     box.translate(cx, baseY, cz);
+    tagBuilding(box, style, rand);
     styleWallGeos[style].push(box);
 
     if (style === "chalet" && h < 9.5) {
@@ -673,6 +827,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     ext.translate(cx, baseY, cz);
 
     const style = pickDistrictStyle(cx, cz, b.kind);
+    tagBuilding(ext, style, rand);
     styleWallGeos[style].push(ext);
 
     if (style === "chalet" && b.h < 9 && w < 22 && d < 22 && pitchedRoofGeos.length < 950) {
@@ -696,52 +851,79 @@ export function buildSaltaWorld(scene, worldData, textures) {
     });
   }
 
-  // 5B. Smart Salta urban infill along streets where OSM polygons are sparse (Tres Cerritos + Av. Paraguay)
+  // 5B. Row houses along every urban street, front wall on the sidewalk line like real Salta blocks
   let fillerCount = 0;
-  const MAX_FILLERS = 850;
-  for (let i = 0; i < roadSegments.length && fillerCount < MAX_FILLERS; i += 2) {
-    const seg = roadSegments[i];
+  const MAX_FILLERS = 6000;
+  const frand = seededRand(9182026);
+  // fill from the city centre outwards, so the blocks people actually drive through get done first
+  const segOrder = roadSegments
+    .map((sg, idx) => ({ idx, d: Math.hypot((sg.ax + sg.bx) * 0.5 - anchors.centro.x, (sg.az + sg.bz) * 0.5 - anchors.centro.z) }))
+    .sort((a, b) => a.d - b.d);
+  for (let oi = 0; oi < segOrder.length && fillerCount < MAX_FILLERS; oi++) {
+    const seg = roadSegments[segOrder[oi].idx];
     if (seg.cls === "service") continue;
     const dx = seg.bx - seg.ax;
     const dz = seg.bz - seg.az;
     const len = Math.hypot(dx, dz);
-    if (len < 16) continue;
-
+    if (len < 14) continue;
     const dirX = dx / len;
     const dirZ = dz / len;
     const perpX = -dirZ;
     const perpZ = dirX;
-    const yaw = Math.atan2(-dirX, -dirZ);
+    // box local x runs along the street (frontage w), local z across it (depth d)
+    const yaw = Math.atan2(-dirZ, dirX);
+    const sidewalk = seg.isAve ? 3.2 : 2.6;
 
-    for (let dist = 10; dist <= len - 10 && fillerCount < MAX_FILLERS; dist += 20) {
-      const px = seg.ax + dirX * dist;
-      const pz = seg.az + dirZ * dist;
-      if (getHeightAt(px, pz) > 54) continue;
+    for (const side of [-1, 1]) {
+      let cursor = 6 + frand() * 3;
+      while (cursor < len - 6 && fillerCount < MAX_FILLERS) {
+        const midX = seg.ax + dirX * cursor;
+        const midZ = seg.az + dirZ * cursor;
+        const ground = getHeightAt(midX, midZ);
+        if (ground > 54) { cursor += 12; continue; }
+        const style = pickDistrictStyle(midX, midZ);
+        const suburb = style === "chalet";
+        // empty lot now and then
+        if (frand() < (suburb ? 0.14 : 0.06)) { cursor += 6 + frand() * 8; continue; }
 
-      for (const side of [-1, 1]) {
-        if (rand() < 0.35) continue;
-        const w = 9 + rand() * 8;
-        const d = 8 + rand() * 6;
-        const offset = seg.halfW + 4.5 + d * 0.5;
-        const cx = px + perpX * side * offset;
-        const cz = pz + perpZ * side * offset;
+        const w = suburb ? 9 + frand() * 5 : style === "industrial" ? 14 + frand() * 12 : 7 + frand() * 6;
+        const d = suburb ? 9 + frand() * 5 : style === "industrial" ? 16 + frand() * 10 : 14 + frand() * 16;
+        if (cursor + w * 0.5 > len - 4) break;
+        const setback = seg.halfW + sidewalk + (suburb ? 3 + frand() * 2.5 : 0.25);
+        const off = setback + d * 0.5;
+        const cx = seg.ax + dirX * (cursor + w * 0.5) + perpX * side * off;
+        const cz = seg.az + dirZ * (cursor + w * 0.5) + perpZ * side * off;
+        const hx = w * 0.5, hz = d * 0.5;
 
-        if (isHeroZone(cx, cz, 10)) continue;
-        if (isTooCloseToRoad(cx, cz, Math.max(w, d) * 0.45 + 1.4)) continue;
-        if (overlapsBuilding(cx, cz, Math.hypot(w, d) * 0.52)) continue;
+        let ok = !isHeroZone(cx, cz, Math.max(w, d) * 0.6) && !inPark(cx, cz);
+        if (ok) {
+          // every corner must stay off the roads and their sidewalks (own road: front corners sit exactly on the sidewalk line)
+          for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) {
+            const along = cursor + w * 0.5 + ax * hx;
+            const across = off + az * hz;
+            const px = seg.ax + dirX * along + perpX * side * across;
+            const pz = seg.az + dirZ * along + perpZ * side * across;
+            if (isTooCloseToRoad(px, pz, sidewalk - 0.15) || inPark(px, pz)) { ok = false; break; }
+          }
+        }
+        if (ok && overlapsBuildingRect(cx, cz, hx - 0.15, hz - 0.15, yaw)) ok = false;
+        if (!ok) { cursor += 3; continue; }
 
-        const style = pickDistrictStyle(cx, cz);
-        let h = 5.0 + rand() * 3.6;
-        if (style === "colonial") h = 6.8 + rand() * 10.5;
-        else if (style === "commercial") h = 6.5 + rand() * 9.5;
-        else if (style === "industrial") h = 6.5 + rand() * 5.0;
+        let h;
+        if (style === "colonial") h = frand() < 0.75 ? 5.2 + frand() * 3.4 : 9 + frand() * 12;
+        else if (style === "commercial") h = frand() < 0.6 ? 5.5 + frand() * 4 : 9 + frand() * 14;
+        else if (style === "industrial") h = 6.5 + frand() * 5.0;
+        else h = 4.6 + frand() * 3.2;
 
-        addBoxBuilding(cx, cz, w, d, h, yaw, style, rand);
+        addBoxBuilding(cx, cz, w, d, h, yaw, style, frand);
         fillerCount++;
+        cursor += w + (suburb ? 2 + frand() * 3 : frand() < 0.8 ? 0.02 : 1.2 + frand() * 2);
       }
     }
   }
 
+  // window cells per facade texture repeat (columns, rows)
+  const WINDOW_GRIDS = { colonial: [3, 2], chalet: [2, 2], commercial: [4, 5], industrial: [6, 1] };
   for (const style of Object.keys(styleWallGeos)) {
     if (!styleWallGeos[style].length) continue;
     const texSet = textures.facades[style];
@@ -754,7 +936,33 @@ export function buildSaltaWorld(scene, worldData, textures) {
       emissiveIntensity: 0.3,
       roughness: style === "industrial" ? 0.58 : 0.82,
       metalness: style === "industrial" ? 0.3 : 0.04,
+      vertexColors: true,
     });
+    const winGrid = WINDOW_GRIDS[style] || [3, 2];
+    mat.userData.litFrac = { value: 0.5 };
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWinGrid = { value: new THREE.Vector2(winGrid[0], winGrid[1]) };
+      shader.uniforms.uLitFrac = mat.userData.litFrac;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float bseed;\nvarying float vBseed;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBseed = bseed;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform vec2 uWinGrid;\nuniform float uLitFrac;\nvarying float vBseed;")
+        .replace(
+          "#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>
+          {
+            vec2 wc = floor(vEmissiveMapUv * uWinGrid);
+            float hs = fract(sin(dot(wc + vec2(vBseed * 3.17, vBseed * 1.91), vec2(12.9898, 78.233))) * 43758.5453);
+            float lit = step(hs, uLitFrac);
+            vec3 warm = mix(vec3(1.0, 0.78, 0.5), vec3(1.0, 0.9, 0.72), fract(hs * 5.3));
+            vec3 tv = vec3(0.62, 0.78, 1.0);
+            vec3 tint = mix(warm, tv, step(0.86, fract(hs * 11.7)));
+            totalEmissiveRadiance *= mix(vec3(0.03), tint * (0.65 + 0.7 * fract(hs * 23.1)), lit);
+          }`
+        );
+    };
+    mat.customProgramCacheKey = () => "facade-" + style;
     facadeMaterials[style] = mat;
     addChunkedMeshes(scene, styleWallGeos[style], mat);
   }
@@ -1421,6 +1629,15 @@ export function buildSaltaWorld(scene, worldData, textures) {
     scene.add(poleInst, bulbInst);
   }
 
+  // Veredas con cordón, cruces de asfalto, sendas peatonales y faroles en todas las calles
+  const streets = buildStreets({
+    scene,
+    roads: streetRoads,
+    getHeightAt,
+    asphaltMap: textures.asphalt.street,
+    routeLamps: lampPts,
+  });
+
   // Working Cycling Traffic Lights (Semáforos) at key route turns
   const trafficLights = [];
   const tlPostMat = new THREE.MeshStandardMaterial({ color: 0x1a1e26, metalness: 0.6, roughness: 0.45 });
@@ -1591,6 +1808,8 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
   return {
     getHeightAt,
+    getWalkHeightAt: (x, z) => getHeightAt(x, z) + streets.walkOffsetAt(x, z),
+    streetStats: streets.stats,
     getStreetInfoAt,
     resolveBuildingCollision,
     roadSegments,
@@ -1631,8 +1850,13 @@ export function buildSaltaWorld(scene, worldData, textures) {
         hl.light.intensity = hl.base + nightFactor * hl.nightAdd;
       }
       crossGlow.material.opacity = 0.25 + nightFactor * 0.7;
+      streets.setNightFactor(nightFactor);
+    },
+    setDetailDistance(d) {
+      streets.setDetailDistance(d);
     },
     update(timeSec, px = 0, pz = 0) {
+      streets.updateVisibility(px, pz);
       // Mission beacon pulse
       const pulse = 1 + Math.sin(timeSec * 3.5) * 0.07;
       missionMarker.scale.set(pulse, 1, pulse);

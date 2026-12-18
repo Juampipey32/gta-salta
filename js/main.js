@@ -87,9 +87,9 @@ const HDRI_LIGHTING = {
 
 // shadowExtent: half-size (m) of the sun's shadow box that follows the player.
 const QUALITY_SETTINGS = {
-  high: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.8), shadows: true, shadowSize: 2048, shadowExtent: 95, far: 2100 },
-  medium: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, shadowSize: 1024, shadowExtent: 70, far: 1600 },
-  low: { pixelRatio: 1.0, shadows: false, shadowSize: 512, shadowExtent: 60, far: 1200 },
+  high: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.8), shadows: true, shadowSize: 2048, shadowExtent: 95, far: 2100, detail: 900 },
+  medium: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, shadowSize: 1024, shadowExtent: 70, far: 1600, detail: 650 },
+  low: { pixelRatio: 1.0, shadows: false, shadowSize: 512, shadowExtent: 60, far: 1200, detail: 420 },
 };
 
 const isTouchDevice = () =>
@@ -427,6 +427,7 @@ class GameApp {
     this.postfx.build(key);
     this.camera.far = Math.max(3200, q.far);
     this.camera.updateProjectionMatrix();
+    this.world?.setDetailDistance?.(q.detail);
 
     document.querySelectorAll("[data-hud-quality]").forEach((b) => {
       b.classList.toggle("active", b.dataset.hudQuality === key);
@@ -893,7 +894,7 @@ class GameApp {
     }
 
     // Jump & terrain gravity
-    const groundY = this.world.getHeightAt(this.player.x, this.player.z);
+    const groundY = (this.world.getWalkHeightAt || this.world.getHeightAt)(this.player.x, this.player.z);
     const wantsJump = this.keys.has("Space") || this.touchState.jump;
     if (this.player.grounded && wantsJump) {
       this.player.vy = 6.2;
