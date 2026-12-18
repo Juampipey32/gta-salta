@@ -375,6 +375,7 @@ class GameApp {
     this.sky.applyPreset(key, p.sunPos);
     this.world.setNightFactor(p.nightFactor);
     this.peugeot.setLights(p.lightsOn);
+    this.traffic?.fleet?.setNight(!!p.lightsOn);
 
     // Sync HUD time pill if open
     document.querySelectorAll("[data-hud-time]").forEach((b) => {
