@@ -1,5 +1,6 @@
 import * as THREE from "../vendor/three.module.min.js";
-import { loadSaltaTextures, createEnvMap } from "./textures.js";
+import { loadSaltaTextures, createEnvMap, loadHdriEnvironment } from "./textures.js";
+import { PostFX } from "./postfx.js";
 import { createSkySystem } from "./sky.js";
 import { createPeugeot207 } from "./peugeot207.js";
 import { createPlayerCharacter } from "./character.js";
@@ -74,10 +75,20 @@ const TIME_PRESETS = {
   },
 };
 
+// With a real HDRI lighting the scene, the flat hemisphere fill is turned down and the
+// environment carries the ambient light and reflections.
+const HDRI_LIGHTING = {
+  sunset: { envIntensity: 0.42, hemiScale: 0.8 },
+  morning: { envIntensity: 0.55, hemiScale: 0.65 },
+  noon: { envIntensity: 0.6, hemiScale: 0.65 },
+  night: { envIntensity: 0.9, hemiScale: 1.0 },
+};
+
+// shadowExtent: half-size (m) of the sun's shadow box that follows the player.
 const QUALITY_SETTINGS = {
-  high: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.8), shadows: true, shadowSize: 1024, far: 2100 },
-  medium: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, shadowSize: 512, far: 1600 },
-  low: { pixelRatio: 1.0, shadows: false, shadowSize: 512, far: 1200 },
+  high: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.8), shadows: true, shadowSize: 2048, shadowExtent: 95, far: 2100 },
+  medium: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, shadowSize: 1024, shadowExtent: 70, far: 1600 },
+  low: { pixelRatio: 1.0, shadows: false, shadowSize: 512, shadowExtent: 60, far: 1200 },
 };
 
 const isTouchDevice = () =>
@@ -211,13 +222,10 @@ class GameApp {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(q.shadowSize, q.shadowSize);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 360;
-    const d = 75;
-    this.sunLight.shadow.camera.left = -d;
-    this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d;
-    this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.camera.far = 520;
+    this.setShadowExtent(q.shadowExtent);
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.06;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -261,6 +269,59 @@ class GameApp {
     this.smokeIdx = 0;
 
     this.envMaps = {};
+
+    // Post-processing: ambient occlusion, bloom, tone mapping and colour grade
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+  }
+
+  setShadowExtent(d) {
+    const cam = this.sunLight.shadow.camera;
+    cam.left = -d;
+    cam.right = d;
+    cam.top = d;
+    cam.bottom = -d;
+    cam.updateProjectionMatrix();
+    this.shadowExtent = d;
+  }
+
+  // Swap in the Poly Haven HDRI for this time of day once it has loaded.
+  applyHdri(key) {
+    const p = TIME_PRESETS[key] || TIME_PRESETS.sunset;
+    const lighting = HDRI_LIGHTING[key] || HDRI_LIGHTING.sunset;
+    loadHdriEnvironment(this.renderer, key)
+      .then(({ texture, sunAzimuth }) => {
+        if (this.timeKey !== key) return;
+        this.scene.environment = texture;
+        this.scene.environmentIntensity = lighting.envIntensity;
+        // Rotate the HDRI so its sun lines up with the game's sun direction.
+        const targetAzimuth = Math.atan2(p.sunPos[2], p.sunPos[0]);
+        this.scene.environmentRotation.set(0, targetAzimuth - sunAzimuth, 0);
+        this.hemiLight.intensity = p.hemiInt * lighting.hemiScale;
+      })
+      .catch((err) => console.warn("HDRI no disponible, sigo con el cielo pintado:", err));
+  }
+
+  updateSunShadow(px, py, pz) {
+    if (!this._sunBasis) {
+      this._sunBasis = { f: new THREE.Vector3(), r: new THREE.Vector3(), u: new THREE.Vector3(), c: new THREE.Vector3() };
+    }
+    const { f, r, u, c } = this._sunBasis;
+    f.copy(this.sunOffset).negate().normalize();
+    r.crossVectors(f, THREE.Object3D.DEFAULT_UP);
+    if (r.lengthSq() < 1e-6) r.set(1, 0, 0);
+    r.normalize();
+    u.crossVectors(r, f).normalize();
+
+    const texel = (this.shadowExtent * 2) / this.sunLight.shadow.mapSize.x;
+    c.set(px, py, pz);
+    const cr = c.dot(r);
+    const cu = c.dot(u);
+    c.addScaledVector(r, Math.round(cr / texel) * texel - cr);
+    c.addScaledVector(u, Math.round(cu / texel) * texel - cu);
+
+    this.sunLight.position.copy(c).add(this.sunOffset);
+    this.sunLight.target.position.copy(c);
+    this.sunLight.target.updateMatrixWorld();
   }
 
   applyTimeOfDay(key) {
@@ -283,6 +344,10 @@ class GameApp {
       this.envMaps[key] = createEnvMap(this.renderer, key);
     }
     this.scene.environment = this.envMaps[key];
+    this.scene.environmentIntensity = 1.0;
+    this.scene.environmentRotation.set(0, 0, 0);
+    this.applyHdri(key);
+    this.postfx.applyGrade(key);
     this.sky.applyPreset(key, p.sunPos);
     this.world.setNightFactor(p.nightFactor);
     this.peugeot.setLights(p.lightsOn);
@@ -299,6 +364,15 @@ class GameApp {
     this.renderer.setPixelRatio(q.pixelRatio);
     this.renderer.shadowMap.enabled = q.shadows;
     this.sunLight.castShadow = q.shadows;
+    if (this.sunLight.shadow.mapSize.x !== q.shadowSize) {
+      this.sunLight.shadow.mapSize.set(q.shadowSize, q.shadowSize);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+    this.setShadowExtent(q.shadowExtent);
+    this.postfx.build(key);
     this.camera.far = Math.max(3200, q.far);
     this.camera.updateProjectionMatrix();
 
@@ -427,6 +501,7 @@ class GameApp {
     window.addEventListener("resize", () => {
       if (!this.renderer) return;
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.postfx.setSize(window.innerWidth, window.innerHeight);
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
     });
@@ -891,10 +966,9 @@ class GameApp {
     const pz = this.inCar ? this.carPhys.z : this.player.z;
     const pyaw = this.inCar ? this.carPhys.yaw : this.player.yaw;
 
-    // Move shadow sun frustum with player
-    this.sunLight.position.set(px + this.sunOffset.x, py + this.sunOffset.y, pz + this.sunOffset.z);
-    this.sunLight.target.position.set(px, py, pz);
-    this.sunLight.target.updateMatrixWorld();
+    // Move shadow sun frustum with player, snapped to whole shadow-map texels
+    // so building edges don't shimmer while driving.
+    this.updateSunShadow(px, py, pz);
 
     // Dynamic speed-reactive FOV kick for GTA sense of speed
     const targetFov = this.inCar ? 60 + Math.min(13, Math.abs(this.carPhys.speed) * 0.34) : 60;
@@ -920,7 +994,7 @@ class GameApp {
     this.updateMissionAndHud(px, pz, stInfo, dt);
     this.minimap.render(px, pz, pyaw, this.carPhys.x, this.carPhys.z, this.inCar, this.traffic.vehicles);
 
-    this.renderer.render(this.scene, this.camera);
+    this.postfx.render(dt);
     requestAnimationFrame((t) => this.loop(t));
   }
 }
