@@ -427,6 +427,23 @@ html, body {
   color: var(--amber);
 }
 
+.sens-row {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+.sens-row b {
+  color: var(--amber);
+}
+.sens-range {
+  width: 100%;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+
 /* TOAST */
 .toast-banner {
   position: fixed;
