@@ -1,0 +1,930 @@
+import * as THREE from "../vendor/three.module.min.js";
+import { loadSaltaTextures, createEnvMap } from "./textures.js";
+import { createSkySystem } from "./sky.js";
+import { createPeugeot207 } from "./peugeot207.js";
+import { createPlayerCharacter } from "./character.js";
+import { buildSaltaWorld } from "./world.js";
+import { VehiclePhysics } from "./vehiclePhysics.js";
+import { TrafficManager } from "./traffic.js";
+import { Minimap } from "./minimap.js";
+import { GameAudio } from "./audio.js";
+
+const $ = (id) => document.getElementById(id);
+
+const TIME_PRESETS = {
+  sunset: {
+    label: "Atardecer",
+    sky: 0xc26a62,
+    fogNear: 280,
+    fogFar: 1750,
+    hemiSky: 0xe68899,
+    hemiGround: 0x382830,
+    hemiInt: 0.85,
+    sunColor: 0xffa85e,
+    sunInt: 2.55,
+    sunPos: [-260, 88, 120],
+    nightFactor: 0.58,
+    lightsOn: true,
+    exposure: 1.1,
+  },
+  morning: {
+    label: "Mañana",
+    sky: 0x8cc3eb,
+    fogNear: 320,
+    fogFar: 1650,
+    hemiSky: 0xaed9ff,
+    hemiGround: 0x595146,
+    hemiInt: 0.92,
+    sunColor: 0xfff0d4,
+    sunInt: 2.35,
+    sunPos: [260, 210, -80],
+    nightFactor: 0.0,
+    lightsOn: false,
+    exposure: 1.02,
+  },
+  noon: {
+    label: "Siesta",
+    sky: 0x6fb4eb,
+    fogNear: 350,
+    fogFar: 1750,
+    hemiSky: 0xbce2ff,
+    hemiGround: 0x60584d,
+    hemiInt: 1.0,
+    sunColor: 0xffffff,
+    sunInt: 2.5,
+    sunPos: [80, 340, -60],
+    nightFactor: 0.0,
+    lightsOn: false,
+    exposure: 1.0,
+  },
+  night: {
+    label: "Noche",
+    sky: 0x0b1122,
+    fogNear: 140,
+    fogFar: 980,
+    hemiSky: 0x26396b,
+    hemiGround: 0x0e1017,
+    hemiInt: 0.42,
+    sunColor: 0x6b8cff,
+    sunInt: 0.55,
+    sunPos: [-160, 220, 180],
+    nightFactor: 1.0,
+    lightsOn: true,
+    exposure: 1.15,
+  },
+};
+
+const QUALITY_SETTINGS = {
+  high: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.8), shadows: true, shadowSize: 1024, far: 2100 },
+  medium: { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, shadowSize: 512, far: 1600 },
+  low: { pixelRatio: 1.0, shadows: false, shadowSize: 512, far: 1200 },
+};
+
+const isTouchDevice = () =>
+  "ontouchstart" in window || navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches;
+
+class GameApp {
+  constructor() {
+    this.canvas = $("world");
+    this.audio = new GameAudio();
+
+    this.timeKey = "sunset";
+    this.qualityKey = isTouchDevice() ? "medium" : "high";
+    this.touchEnabled = isTouchDevice();
+
+    this.keys = new Set();
+    this.touchState = {
+      steerLeft: false,
+      steerRight: false,
+      throttle: false,
+      brake: false,
+      handbrake: false,
+      sprint: false,
+      jump: false,
+      joyX: 0,
+      joyY: 0,
+    };
+
+    this.started = false;
+    this.inCar = false;
+    this.camMode = 0; // 0: chase, 1: far, 2: hood
+    this.camOrbitYaw = 0;
+    this.camOrbitPitch = 0.22;
+    this.shake = 0;
+
+    this.missionState = "get_in_car"; // get_in_car | drive | free_roam | completed
+    this.missionTimeLeft = 360;
+    this.missionElapsed = 0;
+    this.seenMilestones = new Set();
+
+    this.player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, grounded: true, speed: 0 };
+
+    this.bindMenuEvents();
+  }
+
+  bindMenuEvents() {
+    document.querySelectorAll("[data-time]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.timeKey = btn.dataset.time;
+        document.querySelectorAll("[data-time]").forEach((b) => b.classList.toggle("active", b === btn));
+        if (this.started) this.applyTimeOfDay(this.timeKey);
+      });
+    });
+
+    document.querySelectorAll("[data-quality]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.qualityKey = btn.dataset.quality;
+        document.querySelectorAll("[data-quality]").forEach((b) => b.classList.toggle("active", b === btn));
+        if (this.started) this.applyQuality(this.qualityKey);
+      });
+    });
+
+    // Highlight default quality chip
+    document.querySelectorAll("[data-quality]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.quality === this.qualityKey);
+    });
+
+    $("btn-start").addEventListener("click", () => this.startGame());
+  }
+
+  async startGame() {
+    if (this.started) return;
+    this.audio.init();
+    $("title-screen").classList.add("fade-out");
+    $("loading-overlay").hidden = false;
+    $("loading-text").textContent = "Cargando mapa real de Salta Capital (OSRM + OSM)...";
+
+    try {
+      const resp = await fetch("./data/salta_world.json");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      this.worldData = await resp.json();
+
+      $("loading-text").textContent = "Construyendo 7.986 edificios y el Peugeot 207...";
+      await new Promise((r) => setTimeout(r, 40));
+
+      this.initThree();
+      this.bindGameplayEvents();
+      this.applyTimeOfDay(this.timeKey);
+      this.applyQuality(this.qualityKey);
+      this.syncTouchVisibility();
+      this.resetMission();
+
+      this.started = true;
+      $("loading-overlay").hidden = true;
+      $("title-screen").hidden = true;
+      $("hud").hidden = false;
+      this.showToast("Salís de Los Azahares 69 · Subite al Peugeot 207 [F]", 4200);
+
+      this.lastTime = performance.now();
+      requestAnimationFrame((t) => this.loop(t));
+    } catch (err) {
+      $("loading-text").textContent = "Error al cargar el mundo: " + err.message;
+      console.error(err);
+    }
+  }
+
+  initThree() {
+    const q = QUALITY_SETTINGS[this.qualityKey];
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: this.qualityKey !== "low",
+      powerPreference: "high-performance",
+    });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(q.pixelRatio);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = q.shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0xc26a62, 280, 1750);
+
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 3200);
+    this.sky = createSkySystem(this.scene);
+
+    // Lights
+    this.hemiLight = new THREE.HemisphereLight(0xd97d9d, 0x2c2330, 0.8);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xffa663, 2.3);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(q.shadowSize, q.shadowSize);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 360;
+    const d = 75;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Photorealistic PBR Textures + Sobel Normal Maps + Reflections
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = loadSaltaTextures(maxAniso);
+
+    // World
+    this.world = buildSaltaWorld(this.scene, this.worldData, this.textures);
+
+    // Hero Car: Sculpted Black Peugeot 207 Compact
+    this.peugeot = createPeugeot207(this.textures.plate);
+    this.scene.add(this.peugeot.group);
+
+    this.carPhys = new VehiclePhysics(
+      this.world.spawnCarPos.x,
+      this.world.spawnCarPos.z,
+      this.world.spawnCarPos.yaw,
+      this.world.getHeightAt,
+      this.world.resolveBuildingCollision
+    );
+
+    // Player Character
+    this.character = createPlayerCharacter();
+    this.scene.add(this.character.group);
+
+    // Traffic & Minimap
+    this.traffic = new TrafficManager(this.scene, this.world, this.textures.contactShadow);
+    this.minimap = new Minimap($("minimap-canvas"), this.worldData);
+
+    // Pooled tire drift smoke
+    this.smokePool = [];
+    const smokeGeo = new THREE.SphereGeometry(0.45, 7, 5);
+    const smokeMat = new THREE.MeshBasicMaterial({ color: 0xc9cdd4, transparent: true, opacity: 0.45 });
+    for (let i = 0; i < 28; i++) {
+      const m = new THREE.Mesh(smokeGeo, smokeMat);
+      m.visible = false;
+      this.scene.add(m);
+      this.smokePool.push({ mesh: m, life: 0, maxLife: 0.65, vx: 0, vy: 0, vz: 0 });
+    }
+    this.smokeIdx = 0;
+
+    this.envMaps = {};
+  }
+
+  applyTimeOfDay(key) {
+    this.timeKey = key;
+    const p = TIME_PRESETS[key] || TIME_PRESETS.sunset;
+    this.scene.background = new THREE.Color(p.sky);
+    this.scene.fog.color.setHex(p.sky);
+    this.scene.fog.near = p.fogNear;
+    this.scene.fog.far = p.fogFar;
+
+    this.hemiLight.color.setHex(p.hemiSky);
+    this.hemiLight.groundColor.setHex(p.hemiGround);
+    this.hemiLight.intensity = p.hemiInt;
+    this.sunLight.color.setHex(p.sunColor);
+    this.sunLight.intensity = p.sunInt;
+    this.sunOffset = new THREE.Vector3(...p.sunPos);
+    this.renderer.toneMappingExposure = p.exposure;
+
+    if (!this.envMaps[key]) {
+      this.envMaps[key] = createEnvMap(this.renderer, key);
+    }
+    this.scene.environment = this.envMaps[key];
+    this.sky.applyPreset(key, p.sunPos);
+    this.world.setNightFactor(p.nightFactor);
+    this.peugeot.setLights(p.lightsOn);
+
+    // Sync HUD time pill if open
+    document.querySelectorAll("[data-hud-time]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.hudTime === key);
+    });
+  }
+
+  applyQuality(key) {
+    this.qualityKey = key;
+    const q = QUALITY_SETTINGS[key] || QUALITY_SETTINGS.medium;
+    this.renderer.setPixelRatio(q.pixelRatio);
+    this.renderer.shadowMap.enabled = q.shadows;
+    this.sunLight.castShadow = q.shadows;
+    this.camera.far = Math.max(3200, q.far);
+    this.camera.updateProjectionMatrix();
+
+    document.querySelectorAll("[data-hud-quality]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.hudQuality === key);
+    });
+  }
+
+  syncTouchVisibility() {
+    $("touch-controls").hidden = !this.touchEnabled;
+    $("touch-drive").hidden = !this.inCar;
+    $("touch-foot").hidden = this.inCar;
+    $("desktop-hints").hidden = this.touchEnabled;
+  }
+
+  resetMission() {
+    const sp = this.world.spawnCarPos;
+    const pp = this.world.spawnPlayerPos;
+    this.carPhys.resetPose(sp.x, sp.z, sp.yaw);
+    this.carPhys.health = 100;
+    this.carPhys.maxSpeedReached = 0;
+
+    this.player.x = pp.x;
+    this.player.z = pp.z;
+    this.player.y = this.world.getHeightAt(pp.x, pp.z);
+    this.player.vy = 0;
+    this.player.yaw = pp.yaw;
+    this.player.grounded = true;
+
+    this.inCar = false;
+    this.peugeot.setDriverVisible(false);
+    this.character.group.visible = true;
+
+    this.missionState = "get_in_car";
+    this.missionTimeLeft = 360;
+    this.missionElapsed = 0;
+    this.seenMilestones.clear();
+    $("mission-modal").hidden = true;
+    this.camOrbitYaw = 0;
+    this.syncTouchVisibility();
+  }
+
+  toggleVehicle() {
+    this.audio.init();
+    if (this.inCar) {
+      // Exit Peugeot 207 on driver side (left)
+      const leftX = -Math.cos(this.carPhys.yaw);
+      const leftZ = Math.sin(this.carPhys.yaw);
+      const exitX = this.carPhys.x + leftX * 2.1;
+      const exitZ = this.carPhys.z + leftZ * 2.1;
+      const resolved = this.world.resolveBuildingCollision(exitX, exitZ, 0.5);
+
+      this.player.x = resolved.x;
+      this.player.z = resolved.z;
+      this.player.y = this.world.getHeightAt(resolved.x, resolved.z);
+      this.player.vy = 0;
+      this.player.yaw = this.carPhys.yaw;
+      this.inCar = false;
+      this.peugeot.setDriverVisible(false);
+      this.character.group.visible = true;
+      this.audio.playDoor();
+    } else {
+      const dist = Math.hypot(this.player.x - this.carPhys.x, this.player.z - this.carPhys.z);
+      if (dist <= 5.8) {
+        this.inCar = true;
+        this.peugeot.setDriverVisible(true);
+        this.character.group.visible = false;
+        this.camOrbitYaw = 0;
+        this.audio.playDoor();
+        if (this.missionState === "get_in_car") {
+          this.missionState = "drive";
+          this.showToast("¡En marcha! Seguí la ruta GPS violeta hasta Cosalta", 3800);
+        }
+      } else {
+        this.showToast("Acercate al Peugeot 207 negro (punto celeste en el mapa)", 2500);
+      }
+    }
+    this.syncTouchVisibility();
+  }
+
+  teleportTo(landmarkKey) {
+    const lm = this.world.landmarks[landmarkKey];
+    if (!lm) return;
+    if (!this.inCar) {
+      this.inCar = true;
+      this.peugeot.setDriverVisible(true);
+      this.character.group.visible = false;
+      if (this.missionState === "get_in_car") this.missionState = "drive";
+      this.syncTouchVisibility();
+    }
+    this.carPhys.resetPose(lm.x, lm.z, lm.yaw);
+    this.camOrbitYaw = 0;
+    const labels = {
+      home: "Los Azahares 69 · Tres Cerritos",
+      guemes: "Monumento al Gral. Güemes",
+      centro: "Centro de Salta Capital",
+      cosalta: "Acceso Cosalta · Los Lanceros 1450",
+    };
+    this.showToast("Zona: " + (labels[landmarkKey] || landmarkKey), 3000);
+    $("quick-drawer").hidden = true;
+  }
+
+  unstuckCar() {
+    const px = this.inCar ? this.carPhys.x : this.player.x;
+    const pz = this.inCar ? this.carPhys.z : this.player.z;
+    const st = this.world.getStreetInfoAt(px, pz);
+    if (this.inCar) {
+      this.carPhys.resetPose(st.x, st.z, st.yaw);
+      this.showToast("Peugeot 207 reubicado en " + st.name, 2200);
+    } else {
+      this.player.x = st.x;
+      this.player.z = st.z;
+      this.player.y = this.world.getHeightAt(st.x, st.z);
+    }
+  }
+
+  showToast(text, duration = 3000) {
+    const el = $("toast-banner");
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => el.classList.remove("show"), duration);
+  }
+
+  bindGameplayEvents() {
+    window.addEventListener("resize", () => {
+      if (!this.renderer) return;
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (!this.started) return;
+      const code = e.code;
+      this.keys.add(code);
+
+      if (code === "KeyF") this.toggleVehicle();
+      else if (code === "KeyC") {
+        this.camMode = (this.camMode + 1) % 3;
+        const names = ["Cámara Persecución", "Cámara Lejana", "Cámara Capot"];
+        this.showToast(names[this.camMode], 1500);
+      } else if (code === "KeyL") {
+        const on = !this.peugeot.getLights();
+        this.peugeot.setLights(on);
+        this.showToast(on ? "Luces encendidas" : "Luces apagadas", 1400);
+      } else if (code === "KeyH") {
+        this.audio.playHorn();
+      } else if (code === "KeyQ") {
+        const st = this.audio.cycleRadio();
+        $("radio-label").textContent = st;
+        this.showToast("Radio: " + st, 1800);
+      } else if (code === "KeyT") {
+        const order = ["sunset", "morning", "noon", "night"];
+        const next = order[(order.indexOf(this.timeKey) + 1) % order.length];
+        this.applyTimeOfDay(next);
+        this.showToast("Horario: " + TIME_PRESETS[next].label, 1600);
+      } else if (code === "KeyR") {
+        this.unstuckCar();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      this.keys.delete(e.code);
+    });
+
+    // Mouse / Touch drag on canvas to orbit camera
+    let dragging = false;
+    let dragPid = null;
+    let lastX = 0;
+    let lastY = 0;
+    this.canvas.addEventListener("pointerdown", (e) => {
+      if (!this.started) return;
+      this.audio.init();
+      dragging = true;
+      dragPid = e.pointerId;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!dragging || e.pointerId !== dragPid) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      this.camOrbitYaw -= dx * 0.0055;
+      this.camOrbitPitch = Math.max(0.04, Math.min(0.85, this.camOrbitPitch + dy * 0.004));
+    });
+    window.addEventListener("pointerup", (e) => {
+      if (e.pointerId === dragPid) dragging = false;
+    });
+
+    // HUD Buttons
+    $("btn-menu-toggle").addEventListener("click", () => {
+      $("quick-drawer").hidden = !$("quick-drawer").hidden;
+    });
+    $("btn-mute").addEventListener("click", () => {
+      const m = !this.audio.muted;
+      this.audio.setMuted(m);
+      $("btn-mute").textContent = m ? "🔇" : "🔊";
+    });
+    $("btn-radio").addEventListener("click", () => {
+      const st = this.audio.cycleRadio();
+      $("radio-label").textContent = st;
+      this.showToast("Radio: " + st, 1800);
+    });
+
+    // Quick drawer controls
+    document.querySelectorAll("[data-tp]").forEach((btn) => {
+      btn.addEventListener("click", () => this.teleportTo(btn.dataset.tp));
+    });
+    document.querySelectorAll("[data-hud-time]").forEach((btn) => {
+      btn.addEventListener("click", () => this.applyTimeOfDay(btn.dataset.hudTime));
+    });
+    document.querySelectorAll("[data-hud-quality]").forEach((btn) => {
+      btn.addEventListener("click", () => this.applyQuality(btn.dataset.hudQuality));
+    });
+    $("btn-toggle-touch").addEventListener("click", () => {
+      this.touchEnabled = !this.touchEnabled;
+      this.syncTouchVisibility();
+    });
+    $("btn-restart").addEventListener("click", () => {
+      $("quick-drawer").hidden = true;
+      this.resetMission();
+    });
+
+    // Mission complete modal buttons
+    $("btn-free-roam").addEventListener("click", () => {
+      this.missionState = "free_roam";
+      $("mission-modal").hidden = true;
+      this.showToast("Modo Libre activado en Salta Capital", 3000);
+    });
+    $("btn-replay-mission").addEventListener("click", () => this.resetMission());
+
+    // Multi-touch buttons
+    const bindHoldBtn = (id, prop) => {
+      const el = $(id);
+      const activePids = new Set();
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.audio.init();
+        activePids.add(e.pointerId);
+        el.setPointerCapture(e.pointerId);
+        el.classList.add("pressed");
+        this.touchState[prop] = true;
+      });
+      const release = (e) => {
+        activePids.delete(e.pointerId);
+        if (activePids.size === 0) {
+          el.classList.remove("pressed");
+          this.touchState[prop] = false;
+        }
+      };
+      el.addEventListener("pointerup", release);
+      el.addEventListener("pointercancel", release);
+    };
+
+    bindHoldBtn("t-left", "steerLeft");
+    bindHoldBtn("t-right", "steerRight");
+    bindHoldBtn("t-gas", "throttle");
+    bindHoldBtn("t-brake", "brake");
+    bindHoldBtn("t-drift", "handbrake");
+    bindHoldBtn("t-sprint", "sprint");
+    bindHoldBtn("t-jump", "jump");
+
+    $("t-exit").addEventListener("click", () => this.toggleVehicle());
+    $("t-enter").addEventListener("click", () => this.toggleVehicle());
+    $("t-cam").addEventListener("click", () => {
+      this.camMode = (this.camMode + 1) % 3;
+    });
+    $("t-horn").addEventListener("click", () => this.audio.playHorn());
+    $("t-lights").addEventListener("click", () => this.peugeot.setLights(!this.peugeot.getLights()));
+
+    // Virtual joystick for on-foot touch
+    const joyBase = $("foot-joy");
+    const joyKnob = $("foot-joy-knob");
+    let joyPid = null;
+    const updateJoy = (clientX, clientY) => {
+      const rect = joyBase.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const maxR = rect.width * 0.36;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const len = Math.hypot(dx, dy);
+      if (len > maxR) {
+        dx = (dx / len) * maxR;
+        dy = (dy / len) * maxR;
+      }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.touchState.joyX = dx / maxR;
+      this.touchState.joyY = dy / maxR;
+    };
+    joyBase.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      joyPid = e.pointerId;
+      joyBase.setPointerCapture(e.pointerId);
+      updateJoy(e.clientX, e.clientY);
+    });
+    joyBase.addEventListener("pointermove", (e) => {
+      if (e.pointerId === joyPid) updateJoy(e.clientX, e.clientY);
+    });
+    const resetJoy = (e) => {
+      if (e.pointerId === joyPid) {
+        joyPid = null;
+        joyKnob.style.transform = "translate(0px, 0px)";
+        this.touchState.joyX = 0;
+        this.touchState.joyY = 0;
+      }
+    };
+    joyBase.addEventListener("pointerup", resetJoy);
+    joyBase.addEventListener("pointercancel", resetJoy);
+  }
+
+  spawnSmoke(x, y, z) {
+    const p = this.smokePool[this.smokeIdx++ % this.smokePool.length];
+    p.mesh.position.set(x, y + 0.18, z);
+    p.mesh.scale.setScalar(0.5);
+    p.mesh.visible = true;
+    p.life = p.maxLife;
+    p.vx = (Math.random() - 0.5) * 1.4;
+    p.vy = 0.8 + Math.random() * 0.8;
+    p.vz = (Math.random() - 0.5) * 1.4;
+  }
+
+  updateSmoke(dt) {
+    for (const p of this.smokePool) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      const t = 1 - p.life / p.maxLife;
+      p.mesh.scale.setScalar(0.5 + t * 2.1);
+    }
+  }
+
+  stepPlayerOnFoot(dt) {
+    let mx = this.touchState.joyX;
+    let mz = this.touchState.joyY;
+    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) mz -= 1;
+    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) mz += 1;
+    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) mx -= 1;
+    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) mx += 1;
+
+    const inputLen = Math.hypot(mx, mz);
+    const running = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touchState.sprint;
+    const maxSpeed = running ? 8.6 : 4.5;
+
+    if (inputLen > 0.1) {
+      mx /= Math.max(1, inputLen);
+      mz /= Math.max(1, inputLen);
+
+      // Move relative to camera yaw
+      const camYaw = this.player.yaw + this.camOrbitYaw;
+      const sin = Math.sin(camYaw);
+      const cos = Math.cos(camYaw);
+      const worldMoveX = mx * cos + mz * sin;
+      const worldMoveZ = -mx * sin + mz * cos;
+
+      this.player.x += worldMoveX * maxSpeed * dt;
+      this.player.z += worldMoveZ * maxSpeed * dt;
+
+      const targetYaw = Math.atan2(-worldMoveX, -worldMoveZ);
+      let diff = targetYaw - this.player.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.player.yaw += diff * Math.min(1, dt * 10);
+      this.player.speed = maxSpeed;
+
+      // Gradually center orbit offset when moving
+      this.camOrbitYaw *= Math.exp(-2.2 * dt);
+    } else {
+      this.player.speed = 0;
+    }
+
+    // Collide on foot with buildings and parked Peugeot 207
+    const bCol = this.world.resolveBuildingCollision(this.player.x, this.player.z, 0.45);
+    this.player.x = bCol.x;
+    this.player.z = bCol.z;
+
+    const dxCar = this.player.x - this.carPhys.x;
+    const dzCar = this.player.z - this.carPhys.z;
+    const distCar = Math.hypot(dxCar, dzCar);
+    if (distCar < 1.65 && distCar > 0.01) {
+      this.player.x = this.carPhys.x + (dxCar / distCar) * 1.65;
+      this.player.z = this.carPhys.z + (dzCar / distCar) * 1.65;
+    }
+
+    // Jump & terrain gravity
+    const groundY = this.world.getHeightAt(this.player.x, this.player.z);
+    const wantsJump = this.keys.has("Space") || this.touchState.jump;
+    if (this.player.grounded && wantsJump) {
+      this.player.vy = 6.2;
+      this.player.grounded = false;
+    }
+    this.player.vy -= 18.0 * dt;
+    this.player.y += this.player.vy * dt;
+    if (this.player.y <= groundY) {
+      this.player.y = groundY;
+      this.player.vy = 0;
+      this.player.grounded = true;
+    }
+
+    this.character.group.position.set(this.player.x, this.player.y, this.player.z);
+    this.character.group.rotation.y = this.player.yaw;
+    this.character.update(dt, this.player.speed, this.player.grounded, running);
+
+    // Highlight touch Enter button when close to car
+    $("t-enter").classList.toggle("highlight", distCar <= 5.8);
+  }
+
+  stepVehicle(dt) {
+    const input = {
+      throttle:
+        this.keys.has("KeyW") || this.keys.has("ArrowUp") || this.touchState.throttle ? 1 : 0,
+      brake:
+        this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.touchState.brake ? 1 : 0,
+      steer:
+        (this.keys.has("KeyA") || this.keys.has("ArrowLeft") || this.touchState.steerLeft ? 1 : 0) -
+        (this.keys.has("KeyD") || this.keys.has("ArrowRight") || this.touchState.steerRight ? 1 : 0),
+      handbrake: this.keys.has("Space") || this.touchState.handbrake,
+    };
+
+    const res = this.carPhys.step(dt, input);
+    if (res.impact > 4.5) {
+      this.shake = Math.min(0.6, res.impact * 0.03);
+      this.audio.playCrash(Math.min(1, res.impact / 20));
+    }
+
+    this.peugeot.setBraking(res.braking);
+    this.peugeot.setReversing(res.reversing);
+
+    if (this.carPhys.skidIntensity > 0.55 && Math.random() < 0.7) {
+      const rearX = this.carPhys.x + Math.sin(this.carPhys.yaw) * 1.25;
+      const rearZ = this.carPhys.z + Math.cos(this.carPhys.yaw) * 1.25;
+      this.spawnSmoke(rearX, this.carPhys.y, rearZ);
+    }
+
+    // Recenter orbit gently while accelerating
+    if (Math.abs(this.carPhys.speed) > 4) {
+      this.camOrbitYaw *= Math.exp(-1.8 * dt);
+    }
+
+    this.audio.updateVehicle(true, this.carPhys.speed, input.throttle, this.carPhys.skidIntensity);
+  }
+
+  updateCamera(dt, px, py, pz, pyaw) {
+    if (this.inCar && this.camMode === 2) {
+      // Hood / Capot camera
+      const fwdX = -Math.sin(pyaw);
+      const fwdZ = -Math.cos(pyaw);
+      this.camera.position.set(px + fwdX * 0.3, py + 1.48, pz + fwdZ * 0.3);
+      this.camera.lookAt(px + fwdX * 22, py + 1.15 - this.carPhys.pitch * 6, pz + fwdZ * 22);
+      return;
+    }
+
+    const dist = this.inCar ? (this.camMode === 1 ? 11.2 : 7.2) : 4.5;
+    const height = this.inCar ? (this.camMode === 1 ? 4.3 : 2.7) : 2.1;
+    const camYaw = pyaw + this.camOrbitYaw;
+
+    // Behind target (+Z local rotated by camYaw)
+    const backX = Math.sin(camYaw);
+    const backZ = Math.cos(camYaw);
+
+    const desiredX = px + backX * dist;
+    const desiredZ = pz + backZ * dist;
+    const minGround = this.world.getHeightAt(desiredX, desiredZ) + 0.9;
+    const desiredY = Math.max(minGround, py + height + (this.camOrbitPitch - 0.22) * 4.5);
+
+    const lerpRate = Math.min(1, dt * 9.5);
+    this.camera.position.x += (desiredX - this.camera.position.x) * lerpRate;
+    this.camera.position.y += (desiredY - this.camera.position.y) * lerpRate;
+    this.camera.position.z += (desiredZ - this.camera.position.z) * lerpRate;
+
+    if (this.shake > 0.005) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+      this.shake *= Math.exp(-9 * dt);
+    }
+
+    const lookAhead = this.inCar ? 3.5 : 0.8;
+    this.camera.lookAt(
+      px - Math.sin(pyaw) * lookAhead,
+      py + (this.inCar ? 1.05 : 1.35),
+      pz - Math.cos(pyaw) * lookAhead
+    );
+  }
+
+  updateMissionAndHud(px, pz, stInfo, dt) {
+    const tgt = this.world.missionTarget;
+    const distM = Math.hypot(px - tgt.x, pz - tgt.z);
+
+    if (this.missionState === "get_in_car" || this.missionState === "drive") {
+      this.missionElapsed += dt;
+      this.missionTimeLeft = Math.max(0, this.missionTimeLeft - dt);
+
+      // Milestone toast notifications along real Salta corridor
+      const sName = stInfo.name;
+      if (sName.includes("Reyes Católicos") && !this.seenMilestones.has("reyes")) {
+        this.seenMilestones.add("reyes");
+        this.showToast("Bajando por Av. Reyes Católicos · Tres Cerritos", 3200);
+      } else if (sName.includes("Bicentenario") && !this.seenMilestones.has("bicentenario")) {
+        this.seenMilestones.add("bicentenario");
+        this.showToast("Av. del Bicentenario · Monumento a Güemes a tu izquierda", 3400);
+      } else if (sName.includes("Paraguay") && !this.seenMilestones.has("paraguay")) {
+        this.seenMilestones.add("paraguay");
+        this.showToast("Av. Paraguay · Recta final hacia Cosalta", 3200);
+      } else if (sName.includes("Los Lanceros") && !this.seenMilestones.has("lanceros")) {
+        this.seenMilestones.add("lanceros");
+        this.showToast("¡Llegando! Estacioná en el marcador dorado de Cosalta", 3500);
+      }
+
+      if (distM <= tgt.radius) {
+        this.missionState = "completed";
+        this.carPhys.vx *= 0.2;
+        this.carPhys.vz *= 0.2;
+        this.audio.playMissionComplete();
+
+        const mins = Math.floor(this.missionElapsed / 60);
+        const secs = Math.floor(this.missionElapsed % 60);
+        $("stat-time").textContent = `${mins}:${String(secs).padStart(2, "0")}`;
+        $("stat-health").textContent = `${Math.round(this.carPhys.health)}%`;
+        $("stat-speed").textContent = `${Math.round(this.carPhys.maxSpeedReached)} km/h`;
+        $("mission-modal").hidden = false;
+      }
+    }
+
+    // HUD text updates
+    const minsLeft = Math.floor(this.missionTimeLeft / 60);
+    const secsLeft = Math.floor(this.missionTimeLeft % 60);
+    $("hud-timer").textContent = `${minsLeft}:${String(secsLeft).padStart(2, "0")}`;
+    $("hud-dist").textContent = distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${Math.round(distM)} m`;
+    $("hud-street").textContent = stInfo.name;
+
+    if (this.missionState === "get_in_car") {
+      $("hud-objective").textContent = "Subite al Peugeot 207 negro frente a Los Azahares 69";
+    } else if (this.missionState === "drive") {
+      $("hud-objective").textContent = "Manejá hasta Cosalta · Los Lanceros 1450";
+    } else if (this.missionState === "completed") {
+      $("hud-objective").textContent = "¡Llegaste a Cosalta!";
+    } else {
+      $("hud-objective").textContent = "Modo Libre · Salta Capital";
+    }
+
+    const kmh = this.inCar ? Math.round(Math.abs(this.carPhys.speed) * 3.6) : Math.round(this.player.speed * 3.6);
+    $("hud-speed").textContent = String(kmh);
+    $("hud-gear").textContent = !this.inCar
+      ? "PIE"
+      : this.carPhys.speed < -0.5
+      ? "R"
+      : kmh < 2
+      ? "N"
+      : String(Math.min(5, Math.max(1, Math.ceil(kmh / 28))));
+
+    $("hud-health-fill").style.width = `${Math.round(this.carPhys.health)}%`;
+  }
+
+  loop(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    this.lastTime = now;
+
+    if (this.inCar) {
+      this.stepVehicle(dt);
+    } else {
+      // Gently settle parked car if coasting
+      this.carPhys.step(dt, { throttle: 0, brake: 0.4, steer: 0, handbrake: true });
+      this.audio.updateVehicle(false, 0, 0, 0);
+      this.stepPlayerOnFoot(dt);
+    }
+
+    // Sync Peugeot 207 visual transform + wheels + suspension
+    this.peugeot.group.position.set(this.carPhys.x, this.carPhys.y, this.carPhys.z);
+    this.peugeot.group.rotation.y = this.carPhys.yaw;
+    this.peugeot.updateVisuals(
+      this.carPhys.steerAngle,
+      this.carPhys.wheelSpin,
+      this.carPhys.pitch,
+      this.carPhys.roll
+    );
+
+    const px = this.inCar ? this.carPhys.x : this.player.x;
+    const py = this.inCar ? this.carPhys.y : this.player.y;
+    const pz = this.inCar ? this.carPhys.z : this.player.z;
+    const pyaw = this.inCar ? this.carPhys.yaw : this.player.yaw;
+
+    // Move shadow sun frustum with player
+    this.sunLight.position.set(px + this.sunOffset.x, py + this.sunOffset.y, pz + this.sunOffset.z);
+    this.sunLight.target.position.set(px, py, pz);
+    this.sunLight.target.updateMatrixWorld();
+
+    // Dynamic speed-reactive FOV kick for GTA sense of speed
+    const targetFov = this.inCar ? 60 + Math.min(13, Math.abs(this.carPhys.speed) * 0.34) : 60;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Update traffic, world animations (Teleférico, semáforos, Cosalta gate), sky & smoke
+    this.traffic.update(dt, px, pz, this.carPhys, this.inCar, (impactSpd) => {
+      this.shake = Math.min(0.65, impactSpd * 0.032);
+      this.carPhys.health = Math.max(0, this.carPhys.health - Math.min(18, impactSpd * 0.65));
+      this.audio.playCrash(Math.min(1, impactSpd / 18));
+    });
+    const tSec = now / 1000;
+    this.world.update(tSec, px, pz);
+    this.updateSmoke(dt);
+
+    // Camera + Sky + Minimap + HUD
+    this.updateCamera(dt, px, py, pz, pyaw);
+    this.sky.update(tSec, this.camera.position);
+    const stInfo = this.world.getStreetInfoAt(px, pz);
+    this.updateMissionAndHud(px, pz, stInfo, dt);
+    this.minimap.render(px, pz, pyaw, this.carPhys.x, this.carPhys.z, this.inCar, this.traffic.vehicles);
+
+    this.renderer.render(this.scene, this.camera);
+    requestAnimationFrame((t) => this.loop(t));
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  new GameApp();
+});

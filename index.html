@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#160f1c">
+  <title>GTA: Salta Capital · Peugeot 207 Edition</title>
+  <link rel="stylesheet" href="./styles.css?v=2">
+</head>
+<body>
+  <canvas id="world" aria-label="Mundo 3D de Salta Capital"></canvas>
+
+  <!-- TITLE / COVER SCREEN -->
+  <section id="title-screen">
+    <div class="cover-bg"></div>
+    <div class="cover-scrim"></div>
+    <div class="title-layout">
+      <div class="title-card">
+        <div class="eyebrow">OPEN WORLD 3D · MAPA REAL DE SALTA</div>
+        <h1>SALTA<span>CAPITAL</span></h1>
+        <p class="subtitle">
+          Misión 01 · <b>A Laburar en Cosalta</b><br>
+          Subite a tu <b>Peugeot 207 negro</b> en <i>Los Azahares 69 (Tres Cerritos)</i> y cruzá la ciudad hasta <i>Cosalta (Los Lanceros 1450)</i>.
+        </p>
+
+        <div class="option-row">
+          <span class="opt-label">HORARIO</span>
+          <div class="pill-group">
+            <button class="pill active" data-time="sunset">Atardecer</button>
+            <button class="pill" data-time="morning">Mañana</button>
+            <button class="pill" data-time="noon">Siesta</button>
+            <button class="pill" data-time="night">Noche</button>
+          </div>
+        </div>
+
+        <div class="option-row">
+          <span class="opt-label">GRÁFICOS</span>
+          <div class="pill-group">
+            <button class="pill active" data-quality="high">Alta</button>
+            <button class="pill" data-quality="medium">Media</button>
+            <button class="pill" data-quality="low">Rápida</button>
+          </div>
+        </div>
+
+        <button id="btn-start" class="cta-btn">ARRANCAR MISIÓN ▶</button>
+        <div class="specs-note">
+          7.32 km reales · 1.748 calles · 7.986 edificios OSM · Relieve Cerro San Bernardo · PC &amp; Móvil
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- LOADING OVERLAY -->
+  <div id="loading-overlay" hidden>
+    <div class="loader-box">
+      <div class="spinner"></div>
+      <h2>CARGANDO SALTA CAPITAL</h2>
+      <p id="loading-text">Inicializando mapa...</p>
+    </div>
+  </div>
+
+  <!-- IN-GAME HUD -->
+  <div id="hud" hidden>
+    <!-- Top Left: GTA Radar Minimap -->
+    <div class="hud-radar-wrap">
+      <div class="radar-ring">
+        <canvas id="minimap-canvas" width="144" height="144"></canvas>
+      </div>
+      <div class="street-badge" id="hud-street">Los Azahares</div>
+    </div>
+
+    <!-- Top Center: Mission Objective -->
+    <div class="hud-mission-bar">
+      <div class="mission-top">
+        <span class="mission-tag">MISIÓN 01</span>
+        <span class="mission-timer" id="hud-timer">6:00</span>
+        <span class="mission-dist" id="hud-dist">7.32 km</span>
+      </div>
+      <div class="mission-obj" id="hud-objective">Subite al Peugeot 207 negro</div>
+    </div>
+
+    <!-- Top Right: Radio, Audio, Quick Menu & Speed -->
+    <div class="hud-top-right">
+      <div class="action-chips">
+        <button id="btn-radio" class="chip-btn" title="Cambiar Radio (Q)">📻 <span id="radio-label">APAGADA</span></button>
+        <button id="btn-mute" class="chip-btn" title="Silenciar Audio">🔊</button>
+        <button id="btn-menu-toggle" class="chip-btn accent" title="Zonas y Opciones">☰ Zonas</button>
+      </div>
+      <div class="car-cluster">
+        <div class="speed-box">
+          <span id="hud-speed">0</span>
+          <small>KM/H · <b id="hud-gear">PIE</b></small>
+        </div>
+        <div class="health-wrap" title="Integridad del Peugeot 207">
+          <span>207</span>
+          <div class="health-bar"><i id="hud-health-fill"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Teleport & Settings Drawer -->
+    <div id="quick-drawer" class="quick-drawer" hidden>
+      <div class="drawer-sec">
+        <div class="drawer-title">VIAJE RÁPIDO EN SALTA</div>
+        <div class="drawer-grid">
+          <button data-tp="home">🏠 Los Azahares 69</button>
+          <button data-tp="guemes">🐎 Mon. Güemes</button>
+          <button data-tp="centro">🏛️ Centro Salta</button>
+          <button data-tp="cosalta">🏭 Cosalta 1450</button>
+        </div>
+      </div>
+      <div class="drawer-sec">
+        <div class="drawer-title">HORARIO</div>
+        <div class="drawer-row">
+          <button data-hud-time="sunset">Atardecer</button>
+          <button data-hud-time="morning">Mañana</button>
+          <button data-hud-time="noon">Siesta</button>
+          <button data-hud-time="night">Noche</button>
+        </div>
+      </div>
+      <div class="drawer-sec">
+        <div class="drawer-title">CALIDAD Y CONTROLES</div>
+        <div class="drawer-row">
+          <button data-hud-quality="high">Alta</button>
+          <button data-hud-quality="medium">Media</button>
+          <button data-hud-quality="low">Rápida</button>
+        </div>
+        <div class="drawer-row" style="margin-top:6px;">
+          <button id="btn-toggle-touch">📱 Controles Táctiles</button>
+          <button id="btn-restart">↻ Reiniciar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dynamic Toast -->
+    <div id="toast-banner" class="toast-banner"></div>
+
+    <!-- Desktop Controls Hint -->
+    <div id="desktop-hints" class="desktop-hints">
+      <span><b>WASD</b> Mover/Manejar</span>
+      <span><b>F</b> Subir/Bajar 207</span>
+      <span><b>SPACE</b> Drift/Saltar</span>
+      <span><b>C</b> Cámara</span>
+      <span><b>L</b> Luces</span>
+      <span><b>Q</b> Radio</span>
+      <span><b>H</b> Bocina</span>
+      <span><b>T</b> Hora</span>
+      <span><b>R</b> Volver a calle</span>
+    </div>
+
+    <!-- Mobile Multi-Touch Controls -->
+    <div id="touch-controls" hidden>
+      <!-- Driving Touch Controls -->
+      <div id="touch-drive">
+        <div class="touch-left-pad">
+          <button id="t-left" class="t-steer">◀</button>
+          <button id="t-right" class="t-steer">▶</button>
+        </div>
+        <div class="touch-right-pad">
+          <div class="t-mini-row">
+            <button id="t-exit" class="t-mini">🚗 Bajar</button>
+            <button id="t-cam" class="t-mini">🎥</button>
+            <button id="t-lights" class="t-mini">💡</button>
+            <button id="t-horn" class="t-mini">📯</button>
+          </div>
+          <div class="t-pedal-row">
+            <button id="t-drift" class="t-pedal drift">DRIFT</button>
+            <button id="t-brake" class="t-pedal brake">FRENO</button>
+            <button id="t-gas" class="t-pedal gas">ACEL</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- On-Foot Touch Controls -->
+      <div id="touch-foot" hidden>
+        <div id="foot-joy" class="foot-joy">
+          <div id="foot-joy-knob" class="foot-joy-knob"></div>
+        </div>
+        <div class="touch-right-pad">
+          <div class="t-pedal-row">
+            <button id="t-sprint" class="t-pedal">CORRER</button>
+            <button id="t-jump" class="t-pedal">SALTAR</button>
+            <button id="t-enter" class="t-pedal gas">🚗 SUBIR</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MISSION COMPLETE MODAL -->
+  <div id="mission-modal" hidden>
+    <div class="modal-card">
+      <div class="modal-eyebrow">COSALTA · LOS LANCEROS 1450</div>
+      <h2>¡MISIÓN CUMPLIDA!</h2>
+      <p>Llegaste puntual al laburo en tu Peugeot 207 negro.</p>
+      <div class="modal-stats">
+        <div><small>TIEMPO</small><b id="stat-time">0:00</b></div>
+        <div><small>ESTADO 207</small><b id="stat-health">100%</b></div>
+        <div><small>VEL. MÁX</small><b id="stat-speed">0 km/h</b></div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-free-roam" class="cta-btn">SEGUIR EN MODO LIBRE</button>
+        <button id="btn-replay-mission" class="pill">REJUGAR MISIÓN</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js?v=2"></script>
+</body>
+</html>
