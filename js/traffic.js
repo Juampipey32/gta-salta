@@ -2,6 +2,7 @@ import * as THREE from "../vendor/three.module.min.js";
 import { mergeGeometries } from "../vendor/jsm/utils/BufferGeometryUtils.js";
 import { buildRoadGraph, buildSignalVisuals } from "./roadgraph.js";
 import { PeopleManager } from "./people.js";
+import { CarFleet } from "./cars.js";
 
 function makeSaetaDestinationTex() {
   const c = document.createElement("canvas");
@@ -251,24 +252,33 @@ function mergeByMaterial(g) {
 
 const CAR_COUNTS = { high: 60, medium: 40, low: 22 };
 const CAR_RANGE = { high: 210, medium: 180, low: 150 };
+// colours of the cars you see in Salta: lots of white, silver and grey, some red, blue and black
 const PRESETS = [
   ["taxi", 0x16181e],
-  ["sedan", 0xe4e8ef],
+  ["hatch", 0xe4e8ef],
   ["sedan", 0x9e2121],
-  ["sedan", 0x1e4a82],
-  ["sedan", 0x454d59],
+  ["suv", 0xb8bcc4],
+  ["hatch", 0x1e4a82],
   ["pickup", 0xdbe0e8],
+  ["sedan", 0x454d59],
+  ["hatch", 0xb8bcc4],
   ["taxi", 0x16181e],
-  ["sedan", 0xb8bcc4],
-  ["sedan", 0x2b2f36],
+  ["suv", 0x2b2f36],
   ["pickup", 0x7a1c1c],
-  ["sedan", 0xd9c7a1],
+  ["hatch", 0xd9c7a1],
   ["saeta", 0xffffff],
-  ["sedan", 0x24506b],
-  ["taxi", 0x16181e],
   ["sedan", 0xf2f2f2],
+  ["hatch", 0x9e2121],
+  ["suv", 0xe4e8ef],
+  ["sedan", 0x24506b],
+  ["pickup", 0x5d6068],
+  ["hatch", 0x2b2f36],
   ["cosalta_truck", 0x144996],
 ];
+// before the Blender models load (or if they fail) the new types fall back to the old shapes
+const FALLBACK = { hatch: "sedan", suv: "pickup" };
+// traffic type -> model name in autos.glb
+const MODEL = { cosalta_truck: "truck" };
 
 const _dir = new THREE.Vector3();
 const IDM_A = 2.0; // comfortable acceleration (m/s²)
@@ -308,6 +318,11 @@ export class TrafficManager {
     this.maxCars = CAR_COUNTS[this.quality];
     this.range = CAR_RANGE[this.quality];
     this.needInit = true;
+    this.fleet = new CarFleet(scene, this.quality, 40, contactShadowTex, { cosalta: cosaltaSideTex });
+    this.fleet
+      .load()
+      .then(() => this.useFleet())
+      .catch((e) => console.warn("autos 3D no cargaron, quedan los de antes", e));
     this.stats = { signals: this.graph.signals.length, heads: this.signals.count, nodes: this.graph.nodes.length };
   }
 
@@ -317,6 +332,7 @@ export class TrafficManager {
     this.range = CAR_RANGE[key] || CAR_RANGE.medium;
     this.signals.setRange(detail || 650);
     this.people.setQuality(key);
+    this.fleet.setQuality(key);
     while (this.vehicles.length > this.maxCars) {
       const v = this.vehicles.pop();
       v.mesh.visible = false;
@@ -324,18 +340,43 @@ export class TrafficManager {
     }
   }
 
+  carBody(type, col) {
+    if (this.fleet.has(MODEL[type] || type)) {
+      const info = this.fleet.info(MODEL[type] || type);
+      const mesh = new THREE.Object3D();
+      mesh.visible = false;
+      return { mesh, len: info.length, radius: info.length * 0.46, tailMat: null };
+    }
+    const mesh = createSculptedNpcCar(FALLBACK[type] || type, col, this.contactShadowTex);
+    this.scene.add(mesh);
+    return { mesh, len: mesh.userData.length, radius: mesh.userData.radius, tailMat: mesh.userData.tailMat };
+  }
+
+  // the Blender models arrived: swap the stand-ins of every car, parked or driving
+  useFleet() {
+    for (const v of [...this.vehicles, ...this.pool]) {
+      if (!this.fleet.has(MODEL[v.type] || v.type) || !v.mesh.isGroup) continue;
+      const old = v.mesh;
+      const b = this.carBody(v.type, v.color);
+      b.mesh.position.copy(old.position);
+      b.mesh.rotation.copy(old.rotation);
+      b.mesh.visible = old.visible;
+      this.scene.remove(old);
+      old.traverse((o) => o.isMesh && o.geometry.dispose());
+      Object.assign(v, b);
+    }
+  }
+
   makeCar(i) {
     const [type, col] = PRESETS[i % PRESETS.length];
-    const mesh = createSculptedNpcCar(type, col, this.contactShadowTex);
-    this.scene.add(mesh);
+    const body = this.carBody(type, col);
     const heavy = type === "saeta" || type === "cosalta_truck";
     return {
       id: (this.nextId = (this.nextId || 0) + 1),
-      mesh,
+      ...body,
       type,
-      len: mesh.userData.length,
-      radius: mesh.userData.radius,
-      tailMat: mesh.userData.tailMat,
+      model: MODEL[type] || type,
+      color: new THREE.Color(col),
       heavy,
       drive: (heavy ? 0.78 : 0.88) + Math.random() * (heavy ? 0.1 : 0.26),
       lane: Math.random() < 0.5 ? 1 : 0,
@@ -702,7 +743,7 @@ export class TrafficManager {
       const braking = acc < -1.2 || v.v < 0.3;
       if (braking !== v.braking) {
         v.braking = braking;
-        v.tailMat.color.setRGB(braking ? 3.2 : 0.48, braking ? 0.12 : 0.05, braking ? 0.08 : 0.05);
+        if (v.tailMat) v.tailMat.color.setRGB(braking ? 3.2 : 0.48, braking ? 0.12 : 0.05, braking ? 0.08 : 0.05);
       }
 
       // collision with the player's car
@@ -733,5 +774,6 @@ export class TrafficManager {
     }
 
     this.people.update(dt, px, pz, playerCar, inCar, this.vehicles);
+    this.fleet.render(this.vehicles, this.camera ? this.camera.position : null);
   }
 }
