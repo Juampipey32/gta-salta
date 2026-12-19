@@ -11,6 +11,10 @@ import { VehiclePhysics } from "./vehiclePhysics.js";
 import { TrafficManager } from "./traffic.js";
 import { Minimap } from "./minimap.js";
 import { GameAudio } from "./audio.js";
+import { createRouter, RouteGuide } from "./gps.js";
+import { WorldMarkers } from "./markers.js";
+import { MISSIONS, TALLER, MissionManager, makeRide } from "./missions.js";
+import { Progress, UPGRADES, pesos, clock } from "./progress.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -105,6 +109,15 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const MOUSE_YAW = 0.0026; // radians per pixel at sensitivity 1
 const MOUSE_PITCH = 0.0018;
 
+const safeStorage = () => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null; // storage blocked: the game still runs, without saving
+  }
+};
+const missionNumber = (def) => `MISIÓN ${String(MISSIONS.indexOf(def) + 1).padStart(2, "0")}`;
+
 class GameApp {
   constructor() {
     this.canvas = $("world");
@@ -141,10 +154,12 @@ class GameApp {
     this.mouseSens = loadMouseSens();
     this.autoQuality = { on: !/[?&](debug|noauto)\b/.test(location.search), t0: 0, frames: 0, acc: 0, until: 0 };
 
-    this.missionState = "get_in_car"; // get_in_car | drive | free_roam | completed
-    this.missionTimeLeft = 360;
-    this.missionElapsed = 0;
-    this.seenMilestones = new Set();
+    this.progress = new Progress(safeStorage());
+    this.missions = null;
+    this.waypoint = null; // place marked on the GPS from the missions list
+    this.paused = false;
+    this.prompt = null;
+    this.lastSave = 0;
 
     this.player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, grounded: true, speed: 0 };
 
@@ -174,6 +189,23 @@ class GameApp {
     });
 
     $("btn-start").addEventListener("click", () => this.startGame());
+
+    if (this.progress.exists) {
+      const done = Object.keys(this.progress.data.done).length;
+      $("btn-start").textContent = "CONTINUAR ▶";
+      $("save-info").textContent = `Partida guardada · ${pesos(this.progress.money)} · ${done}/${MISSIONS.length} misiones`;
+      $("save-row").hidden = false;
+      const btn = $("btn-new-game");
+      btn.addEventListener("click", () => {
+        if (!btn.dataset.sure) {
+          btn.dataset.sure = "1";
+          btn.textContent = "¿Borrar la guardada? Tocá otra vez";
+          return;
+        }
+        this.progress.reset();
+        this.startGame();
+      });
+    }
   }
 
   async startGame() {
@@ -196,13 +228,12 @@ class GameApp {
       this.applyTimeOfDay(this.timeKey);
       this.applyQuality(this.qualityKey);
       this.syncTouchVisibility();
-      this.resetMission();
+      this.beginPlay();
 
       this.started = true;
       $("loading-overlay").hidden = true;
       $("title-screen").hidden = true;
       $("hud").hidden = false;
-      this.showToast("Salís de Los Azahares 69 · Subite al Peugeot 207 [F]", 4200);
 
       this.lastTime = performance.now();
       requestAnimationFrame((t) => this.loop(t));
@@ -283,6 +314,25 @@ class GameApp {
       quality: this.qualityKey,
     });
     this.minimap = new Minimap($("minimap-canvas"), this.worldData);
+
+    // Missions, GPS and the markers on the street
+    const router = createRouter(this.traffic.graph);
+    this.guide = new RouteGuide(router);
+    this.markers = new WorldMarkers(this.scene, this.world.getHeightAt);
+    this.missions = new MissionManager({
+      router,
+      progress: this.progress,
+      world: this.world,
+      host: {
+        toast: (t, ms) => this.showToast(t, ms),
+        setTime: (key) => this.applyTimeOfDay(key),
+        step: () => {
+          this.audio.playStep();
+          this.refreshNav();
+        },
+        result: (r) => this.showResult(r),
+      },
+    });
 
     // Pooled tire drift smoke
     this.smokePool = [];
@@ -451,12 +501,11 @@ class GameApp {
     $("desktop-hints").hidden = this.touchEnabled;
   }
 
-  resetMission() {
+  // Puts the player on foot next to the 207 at Los Azahares 69
+  goHome() {
     const sp = this.world.spawnCarPos;
     const pp = this.world.spawnPlayerPos;
     this.carPhys.resetPose(sp.x, sp.z, sp.yaw);
-    this.carPhys.health = 100;
-    this.carPhys.maxSpeedReached = 0;
 
     this.player.x = pp.x;
     this.player.z = pp.z;
@@ -468,17 +517,335 @@ class GameApp {
     this.inCar = false;
     this.peugeot.setDriverVisible(false);
     this.character.group.visible = true;
-
-    this.missionState = "get_in_car";
-    this.missionTimeLeft = 360;
-    this.missionElapsed = 0;
-    this.seenMilestones.clear();
-    $("mission-modal").hidden = true;
     this.camOrbitYaw = 0;
     this.camYaw = this.player.yaw;
     this.camTarget = null;
     this.playerVel.x = this.playerVel.z = 0;
     this.syncTouchVisibility();
+  }
+
+  putInCar(x, z, yaw) {
+    this.inCar = true;
+    this.peugeot.setDriverVisible(true);
+    this.character.group.visible = false;
+    this.carPhys.resetPose(x, z, yaw);
+    this.camOrbitYaw = 0;
+    this.syncTouchVisibility();
+  }
+
+  // New game: straight into the first mission. Saved game: where the 207 was left.
+  beginPlay() {
+    this.carPhys.tune = this.progress.tuning();
+    this.carPhys.health = Math.max(1, this.progress.data.health);
+    this.goHome();
+    if (!this.progress.isDone("cosalta")) {
+      this.startMission(MISSIONS[0]);
+      this.showToast("Salís de Los Azahares 69 · Subite al Peugeot 207 [F]", 4200);
+      return;
+    }
+    const p = this.progress.data.pos;
+    if (p) this.putInCar(p.x, p.z, p.yaw);
+    this.refreshNav();
+    this.showToast("Bienvenido de nuevo · Buscá un marcador dorado o abrí Misiones", 4800);
+  }
+
+  saveGame() {
+    if (!this.missions) return;
+    const d = this.progress.data;
+    // Mid-mission the saved place and state stay as they were before it started
+    if (!this.missions.active) {
+      d.health = this.carPhys.health;
+      d.pos = { x: this.carPhys.x, z: this.carPhys.z, yaw: this.carPhys.yaw };
+    }
+    this.progress.save();
+  }
+
+  startMission(def) {
+    this.saveGame();
+    this.waypoint = null;
+    this.carPhys.maxSpeedReached = 0;
+    const from = this.inCar ? this.carPhys : this.player;
+    this.missions.start(def, { x: from.x, z: from.z }, this.carPhys.health);
+    this.refreshNav();
+  }
+
+  // Again from its starting point
+  retryMission(def) {
+    if (def.start === "home") this.goHome();
+    else {
+      const s = this.missions.starts.get(def.id);
+      this.putInCar(s.x, s.z, s.yaw);
+    }
+    this.startMission(def);
+  }
+
+  // What the GPS, the markers and the minimap pins point at
+  refreshNav() {
+    const mm = this.missions;
+    const step = mm.step;
+    const marks = [];
+    this.pins = [];
+    if (step) {
+      const p = step.pos;
+      this.guide.setTarget(p.x, p.z);
+      marks.push({ x: p.x, z: p.z, radius: step.foot ? 2 : step.pass ? 8 : 4.8, color: step.foot ? 0x38d996 : 0xffc83d });
+      this.pins.push({ x: p.x, z: p.z, label: "★", bg: "#ffcb36" });
+    } else {
+      for (const m of mm.available()) {
+        if (this.progress.isDone(m.id)) continue;
+        const p = mm.starts.get(m.id);
+        marks.push({ x: p.x, z: p.z, radius: 4, color: 0xffc83d });
+        this.pins.push({ x: p.x, z: p.z, label: "M", bg: "#ffcb36" });
+      }
+      const w = this.waypoint;
+      if (w) {
+        this.guide.setTarget(w.x, w.z);
+        if (!marks.some((k) => k.x === w.x && k.z === w.z)) {
+          marks.push({ x: w.x, z: w.z, radius: 4, color: 0xffc83d });
+          this.pins.push({ x: w.x, z: w.z, label: "★", bg: "#ffcb36" });
+        }
+      } else this.guide.clear();
+    }
+    const t = mm.taller;
+    marks.push({ x: t.x, z: t.z, radius: 3.4, color: 0x36b6ff, height: 12 });
+    this.pins.unshift({ x: t.x, z: t.z, label: "T", bg: "#36b6ff", fg: "#04121c" });
+    this.markers.set(marks);
+  }
+
+  // Standing on a marker offers what it does; E or a tap accepts it
+  updatePrompt(px, pz) {
+    let next = null;
+    if (!this.missions.active && !this.paused) {
+      const near = (p, r) => Math.hypot(px - p.x, pz - p.z) < r;
+      if (this.inCar && near(this.missions.taller, 6)) {
+        next = { key: "taller", text: `Entrar al ${TALLER.name}`, run: () => this.openPanel("taller") };
+      } else {
+        for (const m of this.missions.available()) {
+          if (this.progress.isDone(m.id) && this.waypoint?.id !== m.id) continue;
+          if (near(this.missions.starts.get(m.id), 7)) {
+            next = { key: m.id, text: `Empezar «${m.title}»`, run: () => this.startMission(m) };
+            break;
+          }
+        }
+      }
+    }
+    if (next?.key === this.prompt?.key) return;
+    this.prompt = next;
+    const el = $("hud-prompt");
+    el.hidden = !next;
+    if (next) {
+      el.innerHTML = this.touchEnabled ? "" : "<b>E</b> · ";
+      el.append(next.text);
+    }
+  }
+
+  usePrompt() {
+    const p = this.prompt;
+    if (!p) return;
+    this.prompt = null;
+    $("hud-prompt").hidden = true;
+    p.run();
+  }
+
+  setPaused(on) {
+    this.paused = on;
+    this.keys.clear();
+    if (on) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.audio.updateVehicle(false, 0, 0, 0);
+      $("quick-drawer").hidden = true;
+    }
+  }
+
+  openPanel(kind) {
+    if (!$("mission-modal").hidden) return;
+    this.setPaused(true);
+    this.panelKind = kind;
+    $("panel").hidden = false;
+    this.renderPanel();
+  }
+
+  closePanel() {
+    $("panel").hidden = true;
+    this.setPaused(false);
+  }
+
+  renderPanel() {
+    const list = $("panel-list");
+    list.replaceChildren();
+    $("panel-money").textContent = pesos(this.progress.money);
+    const item = ({ title, desc, note, btn, run, locked, disabled }) => {
+      const row = document.createElement("div");
+      row.className = "panel-item" + (locked ? " locked" : "");
+      const info = document.createElement("div");
+      for (const [tag, text] of [["h3", title], ["p", desc], ["small", note]]) {
+        if (!text) continue;
+        const el = document.createElement(tag);
+        el.textContent = text;
+        info.append(el);
+      }
+      row.append(info);
+      if (btn) {
+        const b = document.createElement("button");
+        b.className = "pill";
+        b.textContent = btn;
+        b.disabled = !!disabled;
+        b.addEventListener("click", run);
+        row.append(b);
+      }
+      list.append(row);
+    };
+    if (this.panelKind === "taller") this.fillWorkshop(item);
+    else this.fillMissions(item);
+  }
+
+  fillMissions(item) {
+    $("panel-title").textContent = "MISIONES";
+    const mm = this.missions;
+    if (mm.active) {
+      item({
+        title: `En curso: ${mm.active.def.title}`,
+        desc: mm.step.text,
+        btn: "Abandonar",
+        run: () => {
+          mm.cancel();
+          this.refreshNav();
+          this.closePanel();
+          this.showToast("Misión abandonada", 2400);
+        },
+      });
+    } else if (mm.ridesUnlocked) {
+      item({
+        title: "Remís libre",
+        desc: "Viajes al azar por la ciudad. Pagan según la distancia.",
+        note: `${this.progress.data.rides} viajes hechos`,
+        btn: "Trabajar",
+        run: () => {
+          this.closePanel();
+          const p = this.inCar ? this.carPhys : this.player;
+          this.startMission(makeRide(p.x, p.z));
+        },
+      });
+    }
+    for (const m of MISSIONS) {
+      const open = mm.isUnlocked(m);
+      const rec = this.progress.data.done[m.id];
+      const needs = (m.needs || [])
+        .filter((id) => !this.progress.isDone(id))
+        .map((id) => MISSIONS.find((x) => x.id === id).title);
+      let note = `Paga ${pesos(m.pay)}`;
+      if (!open) note = `Primero: ${needs.join(" y ")}`;
+      else if (rec) note = `Mejor tiempo ${clock(rec.best)} · repetirla paga ${pesos(m.pay / 2)}`;
+      item({
+        title: `${rec ? "✔ " : ""}${m.title}`,
+        desc: m.desc,
+        note,
+        locked: !open,
+        btn: open && !mm.active ? "Marcar en GPS" : null,
+        run: () => {
+          const s = mm.starts.get(m.id);
+          this.waypoint = { id: m.id, x: s.x, z: s.z };
+          this.refreshNav();
+          this.closePanel();
+          this.showToast(`GPS: «${m.title}»`, 2600);
+        },
+      });
+    }
+  }
+
+  fillWorkshop(item) {
+    $("panel-title").textContent = TALLER.name.toUpperCase();
+    const pr = this.progress;
+    const health = this.carPhys.health;
+    const perPoint = pr.repairCost(99);
+    const full = pr.repairCost(health);
+    // With little money, fix as much as it pays for
+    const points = Math.min(Math.ceil(100 - health), Math.floor(pr.money / perPoint));
+    const cost = points * perPoint;
+    const done = (text) => {
+      this.carPhys.tune = pr.tuning();
+      this.audio.playStep();
+      this.saveGame();
+      this.renderPanel();
+      this.showToast(text, 2200);
+    };
+    let note = pesos(full);
+    if (full === 0) note = "No tiene nada";
+    else if (points > 0 && cost < full) note = `Completo ${pesos(full)} · te alcanza para ${points} puntos`;
+    item({
+      title: "Chapa y mecánica",
+      desc: `El 207 está al ${Math.round(health)}%`,
+      note,
+      btn: full === 0 ? "Impecable" : points > 0 ? `Arreglar ${pesos(cost)}` : "No te alcanza",
+      disabled: points <= 0,
+      run: () => {
+        pr.addMoney(-cost);
+        this.carPhys.health = Math.min(100, health + points);
+        done(`El 207 quedó al ${Math.round(this.carPhys.health)}%`);
+      },
+    });
+    for (const [key, u] of Object.entries(UPGRADES)) {
+      const price = pr.upgradePrice(key);
+      item({
+        title: u.name,
+        desc: u.desc,
+        note: `Nivel ${pr.data.upgrades[key]} de ${u.prices.length}`,
+        btn: price == null ? "Al máximo" : `Comprar ${pesos(price)}`,
+        disabled: price == null || price > pr.money,
+        run: () => {
+          if (pr.buyUpgrade(key)) done(`${u.name}: instalado`);
+        },
+      });
+    }
+  }
+
+  showResult(r) {
+    if (r.ok) {
+      this.carPhys.vx *= 0.2;
+      this.carPhys.vz *= 0.2;
+    } else {
+      // Failing gives back the car as it was when the mission started
+      this.carPhys.health = Math.max(r.healthStart, 40);
+    }
+    this.refreshNav();
+    this.saveGame();
+
+    // Rides are endless work: pay and go on, without stopping the game
+    if (r.def.ride) {
+      if (r.ok) this.audio.playMissionComplete();
+      this.showToast(r.ok ? `${r.def.end} Cobraste ${pesos(r.total)}` : `Perdiste el viaje: ${r.reason}`, 4600);
+      return;
+    }
+
+    if (r.ok) this.audio.playMissionComplete();
+    this.setPaused(true);
+    this.resultDef = r.def;
+    $("res-eyebrow").textContent = `${missionNumber(r.def)} · ${r.def.title}`;
+    $("res-title").textContent = r.ok ? "¡MISIÓN CUMPLIDA!" : "MISIÓN FALLIDA";
+    $("res-text").textContent = r.ok ? r.def.end : r.reason;
+    $("res-stats").hidden = !r.ok;
+    $("res-pay").hidden = !r.ok;
+    if (r.ok) {
+      const stat = (k, v) => `<div><small>${k}</small><b>${v}</b></div>`;
+      $("res-stats").innerHTML =
+        stat(r.record ? "TIEMPO · RÉCORD" : "TIEMPO", clock(r.elapsed)) +
+        stat("ESTADO 207", `${Math.round(r.health)}%`) +
+        stat("VEL. MÁX", `${Math.round(r.topSpeed)} km/h`);
+      const line = (k, v, cls = "") => `<div class="${cls}"><span>${k}</span><span>${v}</span></div>`;
+      $("res-pay").innerHTML =
+        line("Pago", pesos(r.base)) +
+        (r.bonus ? line("Por llegar antes", `+ ${pesos(r.bonus)}`) : "") +
+        (r.fine ? line("Golpes del 207", `− ${pesos(r.fine)}`) : "") +
+        line("Cobrás", pesos(r.total), "total") +
+        (r.unlocked.length ? line("Se abre", r.unlocked.map((m) => m.title).join(", ")) : "");
+    }
+    $("btn-replay-mission").textContent = r.ok ? "REJUGAR MISIÓN" : "REINTENTAR";
+    $("mission-modal").hidden = false;
+  }
+
+  closeResult() {
+    $("mission-modal").hidden = true;
+    this.setPaused(false);
   }
 
   toggleVehicle() {
@@ -511,8 +878,9 @@ class GameApp {
         this.character.group.visible = false;
         this.camOrbitYaw = wrapAngle(this.camYaw - this.carPhys.yaw);
         this.audio.playDoor();
-        if (this.missionState === "get_in_car") {
-          this.missionState = "drive";
+        const a = this.missions.active;
+        if (a?.def.id === "cosalta" && !a.seen.has("en marcha")) {
+          a.seen.add("en marcha");
           this.showToast("¡En marcha! Seguí la ruta GPS violeta hasta Cosalta", 3800);
         }
       } else {
@@ -525,11 +893,15 @@ class GameApp {
   teleportTo(landmarkKey) {
     const lm = this.world.landmarks[landmarkKey];
     if (!lm) return;
+    if (this.missions.active) {
+      this.showToast("En misión no hay viaje rápido: hay que manejar", 2600);
+      $("quick-drawer").hidden = true;
+      return;
+    }
     if (!this.inCar) {
       this.inCar = true;
       this.peugeot.setDriverVisible(true);
       this.character.group.visible = false;
-      if (this.missionState === "get_in_car") this.missionState = "drive";
       this.syncTouchVisibility();
     }
     this.carPhys.resetPose(lm.x, lm.z, lm.yaw);
@@ -583,10 +955,16 @@ class GameApp {
       // A HUD button clicked earlier keeps focus; Space/Enter would press it again
       if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
       if (GAME_KEYS.has(code)) e.preventDefault();
+      if (this.paused) {
+        if (!e.repeat && (code === "KeyM" || code === "Escape") && !$("panel").hidden) this.closePanel();
+        return;
+      }
       this.keys.add(code);
       if (e.repeat) return; // holding F/C/L/T/Q must not toggle again and again
 
       if (code === "KeyF") this.toggleVehicle();
+      else if (code === "KeyE") this.usePrompt();
+      else if (code === "KeyM") this.openPanel("misiones");
       else if (code === "KeyC") {
         this.camMode = (this.camMode + 1) % 3;
         const names = ["Cámara Persecución", "Cámara Lejana", "Cámara Capot"];
@@ -618,8 +996,11 @@ class GameApp {
     const clearKeys = () => this.keys.clear();
     window.addEventListener("blur", clearKeys);
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) clearKeys();
+      if (!document.hidden) return;
+      clearKeys();
+      this.saveGame();
     });
+    window.addEventListener("pagehide", () => this.saveGame());
 
     // Mouse look: click the game to capture the mouse (Esc frees it); dragging still works
     const look = (dx, dy) => {
@@ -725,16 +1106,23 @@ class GameApp {
     });
     $("btn-restart").addEventListener("click", () => {
       $("quick-drawer").hidden = true;
-      this.resetMission();
+      const def = this.missions.active?.def;
+      if (def?.start === "home") this.retryMission(def);
+      else {
+        this.missions.cancel();
+        this.goHome();
+        this.refreshNav();
+      }
     });
 
-    // Mission complete modal buttons
-    $("btn-free-roam").addEventListener("click", () => {
-      this.missionState = "free_roam";
-      $("mission-modal").hidden = true;
-      this.showToast("Modo Libre activado en Salta Capital", 3000);
+    $("btn-missions").addEventListener("click", () => this.openPanel("misiones"));
+    $("panel-close").addEventListener("click", () => this.closePanel());
+    $("hud-prompt").addEventListener("click", () => this.usePrompt());
+    $("btn-free-roam").addEventListener("click", () => this.closeResult());
+    $("btn-replay-mission").addEventListener("click", () => {
+      this.closeResult();
+      this.retryMission(this.resultDef);
     });
-    $("btn-replay-mission").addEventListener("click", () => this.resetMission());
 
     // Multi-touch buttons
     const bindHoldBtn = (id, prop) => {
@@ -1037,61 +1425,53 @@ class GameApp {
     this.camera.lookAt(t.x, t.y + 1.35, t.z);
   }
 
-  updateMissionAndHud(px, pz, stInfo, dt) {
-    const tgt = this.world.missionTarget;
-    const distM = Math.hypot(px - tgt.x, pz - tgt.z);
+  updateMissionAndHud(px, pz, stInfo, dt, timeSec) {
+    const mm = this.missions;
+    const ctx = {
+      x: px,
+      z: pz,
+      inCar: this.inCar,
+      speed: this.inCar ? this.carPhys.speed : 0,
+      kmh: Math.abs(this.carPhys.speed) * 3.6,
+      health: this.carPhys.health,
+      street: stInfo.name,
+    };
+    mm.update(dt, ctx);
 
-    if (this.missionState === "get_in_car" || this.missionState === "drive") {
-      this.missionElapsed += dt;
-      this.missionTimeLeft = Math.max(0, this.missionTimeLeft - dt);
-
-      // Milestone toast notifications along real Salta corridor
-      const sName = stInfo.name;
-      if (sName.includes("Reyes Católicos") && !this.seenMilestones.has("reyes")) {
-        this.seenMilestones.add("reyes");
-        this.showToast("Bajando por Av. Reyes Católicos · Tres Cerritos", 3200);
-      } else if (sName.includes("Bicentenario") && !this.seenMilestones.has("bicentenario")) {
-        this.seenMilestones.add("bicentenario");
-        this.showToast("Av. del Bicentenario · Monumento a Güemes a tu izquierda", 3400);
-      } else if (sName.includes("Paraguay") && !this.seenMilestones.has("paraguay")) {
-        this.seenMilestones.add("paraguay");
-        this.showToast("Av. Paraguay · Recta final hacia Cosalta", 3200);
-      } else if (sName.includes("Los Lanceros") && !this.seenMilestones.has("lanceros")) {
-        this.seenMilestones.add("lanceros");
-        this.showToast("¡Llegando! Estacioná en el marcador dorado de Cosalta", 3500);
-      }
-
-      if (distM <= tgt.radius) {
-        this.missionState = "completed";
-        this.carPhys.vx *= 0.2;
-        this.carPhys.vz *= 0.2;
-        this.audio.playMissionComplete();
-
-        const mins = Math.floor(this.missionElapsed / 60);
-        const secs = Math.floor(this.missionElapsed % 60);
-        $("stat-time").textContent = `${mins}:${String(secs).padStart(2, "0")}`;
-        $("stat-health").textContent = `${Math.round(this.carPhys.health)}%`;
-        $("stat-speed").textContent = `${Math.round(this.carPhys.maxSpeedReached)} km/h`;
-        $("mission-modal").hidden = false;
-      }
+    // Out of missions a wrecked 207 gets towed and patched up, for a price
+    if (!mm.active && this.carPhys.health <= 0) {
+      const fee = Math.min(4000, this.progress.money);
+      this.progress.addMoney(-fee);
+      this.carPhys.health = 40;
+      this.saveGame();
+      this.showToast(`Grúa y arreglo a las apuradas: ${pesos(fee)}. Pasá por el taller (T en el mapa)`, 4600);
     }
 
-    // HUD text updates
-    const minsLeft = Math.floor(this.missionTimeLeft / 60);
-    const secsLeft = Math.floor(this.missionTimeLeft % 60);
-    $("hud-timer").textContent = `${minsLeft}:${String(secsLeft).padStart(2, "0")}`;
+    // Arrived at the place marked on the GPS: the marker stays, the line goes away
+    if (this.waypoint && !mm.active && Math.hypot(px - this.waypoint.x, pz - this.waypoint.z) < 7) this.guide.clear();
+    this.guide.update(px, pz, timeSec);
+    this.markers.update(timeSec, this.guide, this.camera.position);
+    this.updatePrompt(px, pz);
+    if (timeSec - this.lastSave > 20) {
+      this.lastSave = timeSec;
+      this.saveGame();
+    }
+
+    const a = mm.active;
+    const hasRoute = !!this.guide.target;
+    const distM = this.guide.remaining;
+    $("hud-tag").textContent = a ? (a.def.ride ? "REMÍS" : missionNumber(a.def)) : hasRoute ? "GPS" : "LIBRE";
+    $("hud-timer").hidden = !a?.timed;
+    if (a?.timed) {
+      $("hud-timer").textContent = clock(a.timeLeft);
+      $("hud-timer").classList.toggle("low", a.timeLeft < 20);
+    }
+    $("hud-dist").hidden = !hasRoute;
     $("hud-dist").textContent = distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${Math.round(distM)} m`;
     $("hud-street").textContent = stInfo.name;
-
-    if (this.missionState === "get_in_car") {
-      $("hud-objective").textContent = "Subite al Peugeot 207 negro frente a Los Azahares 69";
-    } else if (this.missionState === "drive") {
-      $("hud-objective").textContent = "Manejá hasta Cosalta · Los Lanceros 1450";
-    } else if (this.missionState === "completed") {
-      $("hud-objective").textContent = "¡Llegaste a Cosalta!";
-    } else {
-      $("hud-objective").textContent = "Modo Libre · Salta Capital";
-    }
+    $("hud-money").textContent = pesos(this.progress.money);
+    $("hud-objective").textContent =
+      !a && hasRoute ? `Andá a «${MISSIONS.find((m) => m.id === this.waypoint.id).title}»` : mm.objective(ctx);
 
     const kmh = this.inCar ? Math.round(Math.abs(this.carPhys.speed) * 3.6) : Math.round(this.player.speed * 3.6);
     $("hud-speed").textContent = String(kmh);
@@ -1162,14 +1542,20 @@ class GameApp {
     this.lastTime = now;
     this.watchFrameRate(rawDt, now);
 
+    if (this.paused) {
+      this.postfx.render(dt);
+      requestAnimationFrame((t) => this.loop(t));
+      return;
+    }
+
     const steps = Math.ceil(dt / 0.034);
     const sdt = dt / steps;
     for (let i = 0; i < steps; i++) {
       if (this.inCar) {
         this.stepVehicle(sdt);
       } else {
-        // Gently settle parked car if coasting
-        this.carPhys.step(sdt, { throttle: 0, brake: 0.4, steer: 0, handbrake: true });
+        // Parked: handbrake only (the brake pedal would put it in reverse)
+        this.carPhys.step(sdt, { throttle: 0, brake: 0, steer: 0, handbrake: true });
         this.stepPlayerOnFoot(sdt);
       }
     }
@@ -1216,8 +1602,8 @@ class GameApp {
     this.updateCamera(dt, px, py, pz, pyaw);
     this.sky.update(tSec, this.camera.position);
     const stInfo = this.world.getStreetInfoAt(px, pz);
-    this.updateMissionAndHud(px, pz, stInfo, dt);
-    this.minimap.render(px, pz, pyaw, this.carPhys.x, this.carPhys.z, this.inCar, this.traffic.vehicles);
+    this.updateMissionAndHud(px, pz, stInfo, dt, tSec);
+    this.minimap.render(px, pz, pyaw, this.carPhys.x, this.carPhys.z, this.inCar, this.traffic.vehicles, this.guide, this.pins);
 
     this.postfx.render(dt);
     requestAnimationFrame((t) => this.loop(t));

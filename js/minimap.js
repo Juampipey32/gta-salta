@@ -4,13 +4,10 @@ export class Minimap {
     this.ctx = canvas.getContext("2d");
     this.worldData = worldData;
     this.roads = worldData.roads;
-    this.routePts = worldData.route.pts;
-    this.cosalta = worldData.anchors.cosalta;
     this.home = worldData.anchors.home;
-    this.guemes = worldData.anchors.guemes;
   }
 
-  render(px, pz, pyaw, carX, carZ, inCar, trafficVehicles) {
+  render(px, pz, pyaw, carX, carZ, inCar, trafficVehicles, guide = null, pins = []) {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -53,29 +50,19 @@ export class Minimap {
       ctx.stroke();
     }
 
-    // Draw GPS Route (from nearest route point ahead to Cosalta)
-    let closestIdx = 0;
-    let bestDistSq = Infinity;
-    for (let i = 0; i < this.routePts.length; i++) {
-      const dx = this.routePts[i][0] - px;
-      const dz = this.routePts[i][1] - pz;
-      const d = dx * dx + dz * dz;
-      if (d < bestDistSq) {
-        bestDistSq = d;
-        closestIdx = i;
+    // GPS route still ahead
+    if (guide?.target && guide.pts.length > 1) {
+      ctx.strokeStyle = "#b066ff";
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      const p0 = guide.pointAt(guide.at);
+      ctx.moveTo((p0.x - px) * scale, (p0.z - pz) * scale);
+      for (let i = guide.idx + 1; i < guide.pts.length; i++) {
+        ctx.lineTo((guide.pts[i][0] - px) * scale, (guide.pts[i][1] - pz) * scale);
+        if (guide.cum[i] - guide.at > 900) break;
       }
+      ctx.stroke();
     }
-
-    ctx.strokeStyle = "#b066ff";
-    ctx.lineWidth = 4.2;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    for (let i = closestIdx; i < this.routePts.length; i++) {
-      const rx = (this.routePts[i][0] - px) * scale;
-      const rz = (this.routePts[i][1] - pz) * scale;
-      ctx.lineTo(rx, rz);
-    }
-    ctx.stroke();
 
     // Nearby traffic dots
     ctx.fillStyle = "rgba(215, 224, 240, 0.72)";
@@ -100,7 +87,7 @@ export class Minimap {
       ctx.stroke();
     }
 
-    // Clamped edge icons for Cosalta (Destination) and Home
+    // Clamped edge icons: home, missions, workshop and the current target
     const drawEdgePin = (wx, wz, label, bg, fg) => {
       const rx = (wx - px) * scale;
       const rz = (wz - pz) * scale;
@@ -130,7 +117,7 @@ export class Minimap {
     };
 
     drawEdgePin(this.home.x, this.home.z, "H", "#39d98a", "#081410");
-    drawEdgePin(this.cosalta.x, this.cosalta.z, "C", "#ffcb36", "#1a1200");
+    for (const p of pins) drawEdgePin(p.x, p.z, p.label, p.bg, p.fg || "#1a1200");
 
     ctx.restore();
 

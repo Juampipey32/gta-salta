@@ -186,6 +186,27 @@ export class GameAudio {
     });
   }
 
+  // Short two-note chime: a step of the mission done, something bought
+  playStep() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    [587.33, 880].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.value = freq;
+      const t = now + i * 0.1;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
   cycleRadio() {
     this.init();
     this.radioStation = (this.radioStation + 1) % this.radioNames.length;
