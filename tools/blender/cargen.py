@@ -735,6 +735,35 @@ def pickup_bed(spec):
     return [o, bump] + rim
 
 
+def spec_207():
+    # the player's black hatch: raked windshield, high tail, big swept-back headlamps, wide lower mouth
+    L, W = 4.06, 1.75
+    return dict(
+        L=L, W=W, paint=MATS["paint"], stations=54,
+        bottom=[(0, 0.42), (0.05, 0.3), (0.12, 0.22), (0.88, 0.21), (0.95, 0.28), (1, 0.38)],
+        belt=[(0, 0.9), (0.04, 0.98), (0.3, 1.0), (0.6, 0.95), (0.78, 0.86), (0.92, 0.74), (1, 0.56)],
+        top=[(0, 0.92), (0.02, 1.18), (0.07, 1.4), (0.2, 1.47), (0.46, 1.48), (0.56, 1.42), (0.74, 0.98),
+             (0.78, 0.92), (0.92, 0.8), (1, 0.6)],
+        width=[(0, 0.75), (0.04, 0.84), (0.1, 0.875), (0.85, 0.875), (0.95, 0.83), (1, 0.66)],
+        shoulder=[(0, 0.95), (0.5, 0.965), (1, 0.95)],
+        exp=[(0, 2.6), (0.06, 3.3), (0.5, 3.3), (0.72, 2.5), (1, 2.3)],
+        glass=[
+            (0.1, 0.36, 0.12, 0.98, 1),
+            (0.385, 0.62, 0.12, 0.98, 1),
+            (0.56, 0.745, 1.12, 1.571, 1),
+            (0.012, 0.075, 0.75, 1.571, 1),
+            (0.355, 0.39, 0.1, 1.0, 2),
+        ],
+        wheel_r=0.31, wheel_w=0.2, track=1.6, axles=[1.28, -1.28],
+        head=dict(x=[0.3, 0.74], z=[0.72, 0.84], slant=0.06),
+        tail=dict(x=[0.46, 0.7], z=[0.95, 1.1], slant=0.03),
+        plate_z=None,
+        mirror=(0.6, 1.02, 0.93), handles=[-0.22, 0.4], handle_z=0.95,
+        grille=[(0, 0.4, 1.05, 0.2, 0.04), (0, 0.66, 0.42, 0.05, 0.08)],
+        sill_z=0.33, doors=[0.86, -0.08], door_top=1.0, door_lean=-0.12,
+    )
+
+
 def spec_taxi():
     s = spec_sedan()
     s["paint"] = MATS["paint_taxi"]
@@ -871,6 +900,17 @@ def main():
     reset()
     materials()
     built = []
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    if only == "207":
+        car, wheels = build_car(spec_207(), "car_207")
+        root = bpy.data.objects.new("car_207_root", None)
+        link(root)
+        car.parent = root
+        bpy.data.objects.remove(wheels)
+        os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
+        bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_apply=True, export_yup=True)
+        print("TRIS 207", sum(len(p.vertices) - 2 for p in car.data.polygons))
+        return
     for key, fn in (("hatch", spec_hatch), ("sedan", spec_sedan), ("suv", spec_suv), ("pickup", spec_pickup),
                     ("taxi", spec_taxi), ("saeta", spec_bus), ("truck", spec_truck)):
         spec = fn()
