@@ -776,7 +776,20 @@ export function buildSaltaWorld(scene, worldData, textures) {
     return false;
   };
 
+  // Cabildo (south side, on Caseros) and Catedral (north side, on España) of Plaza 9 de Julio.
+  // x, z is the middle of the facade; yaw turns the model so its front follows the street;
+  // w is the frontage and d the depth behind the facade.
+  const MONUMENT_SITES = [
+    { key: "cabildo", x: -568.5, z: -18.8, yaw: -0.077, w: 57, d: 16, hit: { d0: 0.5, d1: 16 } },
+    { key: "catedral", x: -546.5, z: -158.0, yaw: Math.PI - 0.093, w: 44, d: 90, hit: { d0: 0, d1: 88 } },
+  ];
+  const monumentArea = (m) => {
+    const cx = m.x + Math.sin(m.yaw) * (m.d / 2);
+    const cz = m.z + Math.cos(m.yaw) * (m.d / 2);
+    return { x: cx, z: cz, r: Math.hypot(m.w, m.d) * 0.5 };
+  };
   const heroExclusions = [
+    ...MONUMENT_SITES.map(monumentArea),
     { x: anchors.home.x, z: anchors.home.z, r: 36 },
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
     { x: anchors.guemes.x, z: anchors.guemes.z, r: 48 },
@@ -784,6 +797,20 @@ export function buildSaltaWorld(scene, worldData, textures) {
   ];
   const isHeroZone = (x, z, r = 0) =>
     heroExclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r + r);
+
+  // the monuments are solid for the player and the cars
+  for (const m of MONUMENT_SITES) {
+    const mid = (m.hit.d0 + m.hit.d1) / 2;
+    registerBldCollision({
+      x: m.x + Math.sin(m.yaw) * mid,
+      z: m.z + Math.cos(m.yaw) * mid,
+      hx: m.w * 0.5,
+      hz: (m.hit.d1 - m.hit.d0) * 0.5,
+      cos: Math.cos(-m.yaw),
+      sin: Math.sin(-m.yaw),
+      radius: Math.hypot(m.w, m.hit.d1 - m.hit.d0) * 0.5,
+    });
+  }
 
   const rand = seededRand(2072026);
 
@@ -1826,6 +1853,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
       facadeDetails.setDetailDistance(d);
     },
     facadeStats: facadeDetails.count,
+    monumentSites: MONUMENT_SITES,
     rowHouses,
     update(timeSec, px = 0, pz = 0) {
       streets.updateVisibility(px, pz);
