@@ -121,30 +121,62 @@ export function createSkySystem(scene) {
   skyMesh.frustumCulled = false;
   scene.add(skyMesh);
 
-  // Distant Salta Valley / Precordillera mountain silhouette ring (subtle 360° horizon)
-  const ringSegs = 96;
-  const ringR = 2350;
-  const ringPos = [];
-  const ringIdx = [];
-  for (let i = 0; i <= ringSegs; i++) {
-    const ang = (i / ringSegs) * Math.PI * 2;
-    const x = Math.cos(ang) * ringR;
-    const z = Math.sin(ang) * ringR;
-    // Higher peaks to West (Andes/San Lorenzo) and East (Sierras Subandinas)
-    const ridge =
-      140 +
-      Math.sin(ang * 3.0 + 0.8) * 95 +
-      Math.cos(ang * 7.0) * 45 +
-      Math.sin(ang * 13.0) * 22;
-    ringPos.push(x, -90, z, x, ridge, z);
-    if (i < ringSegs) {
-      const b = i * 2;
-      ringIdx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+  // Mountains around the Valle de Lerma, by real compass bearing: the high Precordillera
+  // (Cerro San Lorenzo, Lesser) to the west, the Nevado de Chañi far to the north-north-west,
+  // Vaqueros and La Caldera to the north, the Mojotoro range behind San Bernardo to the east,
+  // and the valley opening to the south. Values are how many degrees above the horizon the
+  // crest looks from the city (approximate). Two layers: far range (paler) and foothills.
+  const FAR_PROFILE = [
+    [0, 3.0], [15, 3.4], [35, 2.7], [60, 2.3], [85, 2.9], [110, 2.4], [135, 1.7], [160, 1.1],
+    [185, 0.8], [205, 1.2], [225, 2.0], [245, 3.6], [262, 5.4], [278, 6.2], [295, 5.9],
+    [312, 5.0], [326, 4.6], [338, 5.9], [346, 4.2], [360, 3.0],
+  ];
+  const profileAt = (prof, b) => {
+    for (let i = 0; i < prof.length - 1; i++) {
+      const [b0, e0] = prof[i], [b1, e1] = prof[i + 1];
+      if (b >= b0 && b <= b1) {
+        const t = (b - b0) / (b1 - b0);
+        return e0 + (e1 - e0) * (t * t * (3 - 2 * t));
+      }
     }
-  }
-  const ridgeGeo = new THREE.BufferGeometry();
-  ridgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(ringPos, 3));
-  ridgeGeo.setIndex(ringIdx);
+    return prof[0][1];
+  };
+  const crestNoise = (b, seed) =>
+    Math.sin(b * 0.31 + seed) * 0.5 + Math.sin(b * 0.83 + seed * 2.1) * 0.28 +
+    Math.sin(b * 2.3 + seed * 0.7) * 0.14 + Math.sin(b * 5.9 + seed * 1.3) * 0.07;
+  const makeRidge = (ringR, elevAt) => {
+    const ringSegs = 360;
+    const pos = [];
+    const idx = [];
+    for (let i = 0; i <= ringSegs; i++) {
+      const ang = (i / ringSegs) * Math.PI * 2;
+      const x = Math.cos(ang) * ringR;
+      const z = Math.sin(ang) * ringR;
+      const bearing = ((Math.atan2(x, -z) * 180) / Math.PI + 360) % 360; // 0 = north, 90 = east
+      const ridge = 18 + Math.tan((elevAt(bearing) * Math.PI) / 180) * ringR;
+      pos.push(x, -90, z, x, ridge, z);
+      if (i < ringSegs) {
+        const b = i * 2;
+        idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    return g;
+  };
+  const farGeo = makeRidge(2390, (b) => {
+    const e = profileAt(FAR_PROFILE, b);
+    return Math.max(0.3, e * (1 + crestNoise(b, 1.7) * 0.16));
+  });
+  const ridgeGeo = makeRidge(2330, (b) => {
+    const e = profileAt(FAR_PROFILE, b) * 0.52 + 0.35;
+    return Math.max(0.25, e * (1 + crestNoise(b, 4.2) * 0.3));
+  });
+  const farMat = new THREE.MeshBasicMaterial({ color: 0x6a4a66, side: THREE.DoubleSide, fog: false });
+  const farMesh = new THREE.Mesh(farGeo, farMat);
+  farMesh.frustumCulled = false;
+  scene.add(farMesh);
   const ridgeMat = new THREE.MeshBasicMaterial({
     color: 0x3b2440,
     side: THREE.DoubleSide,
@@ -153,6 +185,8 @@ export function createSkySystem(scene) {
   const ridgeMesh = new THREE.Mesh(ridgeGeo, ridgeMat);
   ridgeMesh.frustumCulled = false;
   scene.add(ridgeMesh);
+  const farColor = new THREE.Color();
+  const hzColor = new THREE.Color();
 
   const presets = {
     sunset: {
@@ -204,11 +238,15 @@ export function createSkySystem(scene) {
       uniforms.uNight.value = p.night;
       uniforms.uSunDir.value.set(...sunPosArr).normalize();
       ridgeMat.color.setHex(p.ridge);
+      // the far range takes on the haze of the horizon
+      farColor.setHex(p.ridge).lerp(hzColor.setHex(p.horizon), key === "night" ? 0.18 : 0.38);
+      farMat.color.copy(farColor);
     },
     update(timeSec, camPos) {
       uniforms.uTime.value = timeSec;
       skyMesh.position.set(camPos.x, 0, camPos.z);
       ridgeMesh.position.set(camPos.x, 0, camPos.z);
+      farMesh.position.set(camPos.x, 0, camPos.z);
     },
   };
 }
