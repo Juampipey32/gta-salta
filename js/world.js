@@ -1,6 +1,7 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { buildStreets } from "./streets.js";
 import { buildFacadeDetails } from "./facades.js";
+import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 
 function mergeGeometries(geos) {
   if (!geos.length) return null;
@@ -243,6 +244,9 @@ export function buildSaltaWorld(scene, worldData, textures) {
     return h0 + (h1 - h0) * tr;
   };
 
+  // Rotonda de Tres Cerritos: worked out first so the shelters and the ring get their own look
+  const tcPlan = planTresCerritos(worldData, getHeightAt);
+
   // --- 2. PBR Terrain Mesh ---
   const terrainW = elev.maxX - elev.minX;
   const terrainH = elev.maxZ - elev.minZ;
@@ -470,6 +474,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
   };
 
   const aveGeos = [];
+  const ringGeos = [];
   const streetGeos = [];
   const streetRoads = [];
   for (const road of worldData.roads) {
@@ -494,8 +499,14 @@ export function buildSaltaWorld(scene, worldData, textures) {
       yBias,
       sidewalk: road.cls === "service" ? 0 : isAve ? 3.2 : 2.6,
     });
+    // the roundabout goes one way (counter-clockwise, as the map draws it) and has lane
+    // lines instead of the avenue's double yellow
+    const isRing = !!tcPlan && tcPlan.isRingRoad(road);
     if (geo) {
-      if (isAve) aveGeos.push(geo);
+      // one-way carriageways (the ring and each side of a divided avenue) get white lane
+      // lines only; the double yellow is for two-way avenues
+      if (isRing || (isAve && road.oneway)) ringGeos.push(geo);
+      else if (isAve) aveGeos.push(geo);
       else streetGeos.push(geo);
     }
 
@@ -509,7 +520,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
         name: road.name || "",
         cls: road.cls,
         isAve,
-        oneway: !!road.oneway,
+        oneway: !!road.oneway || isRing,
       };
       roadSegments.push(seg);
       addSegToGrid(seg);
@@ -532,6 +543,29 @@ export function buildSaltaWorld(scene, worldData, textures) {
     );
     aveMesh.receiveShadow = true;
     scene.add(aveMesh);
+  }
+
+  const mergedRing = mergeGeometries(ringGeos);
+  if (mergedRing) {
+    const ringTex = new THREE.TextureLoader().load("./assets/tex/rotonda_albedo.jpg");
+    ringTex.colorSpace = THREE.SRGBColorSpace;
+    ringTex.wrapS = THREE.ClampToEdgeWrapping;
+    ringTex.wrapT = THREE.RepeatWrapping;
+    ringTex.anisotropy = textures.asphalt.avenue.anisotropy || 4;
+    const ringMesh = new THREE.Mesh(
+      mergedRing,
+      new THREE.MeshStandardMaterial({
+        map: ringTex,
+        normalMap: textures.asphalt.normal,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughness: 0.72,
+        metalness: 0.08,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    );
+    ringMesh.receiveShadow = true;
+    scene.add(ringMesh);
   }
 
   const mergedStreets = mergeGeometries(streetGeos);
@@ -794,6 +828,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
     { x: anchors.guemes.x, z: anchors.guemes.z, r: 48 },
     { x: anchors.san_bernardo.x, z: anchors.san_bernardo.z, r: 65 },
+    ...(tcPlan ? [tcPlan.zone] : []),
   ];
   const isHeroZone = (x, z, r = 0) =>
     heroExclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r + r);
@@ -818,6 +853,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
   for (const b of worldData.buildings || []) {
     const pts = b.pts;
     if (pts.length < 3) continue;
+    if (tcPlan && tcPlan.skipBuilding(b)) continue;
     let cx = 0, cz = 0;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of pts) {
@@ -1539,6 +1575,13 @@ export function buildSaltaWorld(scene, worldData, textures) {
     }
   }
 
+  // Rotonda de Tres Cerritos: fountain, walks, farolas, shelters, the court and its trees
+  const tresCerritos = tcPlan ? buildTresCerritos(scene, tcPlan, { textures }) : null;
+  if (tresCerritos) {
+    treePositions.push(...tresCerritos.trees);
+    for (const c of tresCerritos.colliders) registerBldCollision(c);
+  }
+
   // Add iconic palms around Monumento a Güemes
   for (let a = 0; a < 6; a++) {
     const ang = (a / 6) * Math.PI * 2;
@@ -1847,6 +1890,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
       crossGlow.material.opacity = 0.25 + nightFactor * 0.7;
       streets.setNightFactor(nightFactor);
       facadeDetails.setNightFactor(nightFactor);
+      tresCerritos?.setNightFactor(nightFactor);
     },
     setDetailDistance(d) {
       streets.setDetailDistance(d);
@@ -1858,6 +1902,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     update(timeSec, px = 0, pz = 0) {
       streets.updateVisibility(px, pz);
       facadeDetails.updateVisibility(px, pz);
+      tresCerritos?.update(timeSec, px, pz);
       // Mission beacon pulse
       const pulse = 1 + Math.sin(timeSec * 3.5) * 0.07;
       missionMarker.scale.set(pulse, 1, pulse);
