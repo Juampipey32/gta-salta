@@ -1106,31 +1106,51 @@ class GameApp {
     $("hud-health-fill").style.width = `${Math.round(this.carPhys.health)}%`;
   }
 
-  // If the PC can't keep up during the first minute, step quality down once so it plays smoothly
+  // Watches the frame rate for the whole drive: steps quality down when the device can't keep up,
+  // and back up (never above what the player picked) once it has been smooth for a while.
   watchFrameRate(rawDt, now) {
     const aq = this.autoQuality;
     if (!aq.on || document.hidden || rawDt > 0.5) return;
-    if (!aq.until) {
-      aq.until = now + 60000;
+    if (!aq.max) {
+      aq.max = this.qualityKey;
       aq.t0 = now + 4000; // skip shader warm-up
-      return;
-    }
-    if (now > aq.until) {
-      aq.on = false;
+      aq.upAfter = now + 60000;
+      aq.smooth = 0;
       return;
     }
     if (now < aq.t0) return;
     aq.frames++;
     aq.acc += rawDt;
-    if (aq.acc < 4) return;
+    if (aq.acc < 5) return;
     const fps = aq.frames / aq.acc;
     aq.frames = 0;
     aq.acc = 0;
-    const next = this.qualityKey === "high" && fps < 32 ? "medium" : this.qualityKey === "medium" && fps < 26 ? "low" : null;
+    const order = ["low", "medium", "high"];
+    const cur = order.indexOf(this.qualityKey);
+    let next = null;
+    if ((this.qualityKey === "high" && fps < 32) || (this.qualityKey === "medium" && fps < 26)) {
+      next = order[cur - 1];
+      aq.smooth = 0;
+      // a drop soon after stepping up means that level is too much here: stop trying to go up
+      if (aq.lastUp && now - aq.lastUp < 60000) aq.noUp = true;
+      aq.upAfter = now + 90000;
+    } else if (!aq.noUp && cur < order.indexOf(aq.max) && fps >= 55) {
+      aq.smooth++;
+      if (aq.smooth >= 3 && now > aq.upAfter) {
+        next = order[cur + 1];
+        aq.smooth = 0;
+        aq.lastUp = now;
+        aq.upAfter = now + 90000;
+      }
+    } else {
+      aq.smooth = 0;
+    }
     if (next) {
+      const down = order.indexOf(next) < cur;
       this.applyQuality(next);
       document.querySelectorAll("[data-quality]").forEach((b) => b.classList.toggle("active", b.dataset.quality === next));
-      this.showToast(`Bajé la calidad a ${next === "medium" ? "Media" : "Rápida"} para que vaya fluido (podés cambiarla en el menú)`, 4200);
+      const name = next === "high" ? "Alta" : next === "medium" ? "Media" : "Rápida";
+      this.showToast(down ? `Bajé la calidad a ${name} para que vaya fluido (podés cambiarla en el menú)` : `Subí la calidad a ${name}, va fluido`, 3600);
       aq.t0 = now + 3000;
     }
   }
