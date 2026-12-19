@@ -3,6 +3,7 @@ import { loadSaltaTextures, createEnvMap, loadHdriEnvironment } from "./textures
 import { PostFX } from "./postfx.js";
 import { createSkySystem } from "./sky.js";
 import { createPeugeot207 } from "./peugeot207.js";
+import { loadMonuments } from "./monuments.js";
 import { createPlayerCharacter } from "./character.js";
 import { buildSaltaWorld } from "./world.js";
 import { loadTrees } from "./trees.js";
@@ -271,6 +272,9 @@ class GameApp {
     // Realistic body + walk cycle stream in after start; the simple figure stays until then.
     this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err));
     this.loadRealTrees();
+    loadMonuments(this.scene, this.world.monumentSites, this.world.getHeightAt, this.textures).catch((e) =>
+      console.warn("monumentos no cargaron", e)
+    );
 
     // Traffic & Minimap
     this.traffic = new TrafficManager(this.scene, this.world, this.textures.contactShadow, {
