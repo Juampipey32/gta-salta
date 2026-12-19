@@ -169,7 +169,11 @@ def build_body(spec, name):
         th = (th0 + th1) / 2
         mi = 0
         for zone in gl:
-            if zone[0] <= t <= zone[1] and zone[2] <= th <= zone[3]:
+            if callable(zone):
+                z = zone(t, th)
+                if z is not None:
+                    mi = z
+            elif zone[0] <= t <= zone[1] and zone[2] <= th <= zone[3]:
                 mi = zone[4]
         f.material_index = mi
     o = new_obj(name, bm)
@@ -186,6 +190,12 @@ def build_body(spec, name):
     o.active_material_index = 1
     bpy.ops.object.material_slot_select()
     bpy.ops.mesh.inset(thickness=0.025, depth=-0.012, use_individual=False)
+    ls = spec.get("lamp_slot")
+    for slot in (ls if isinstance(ls, (list, tuple)) else [ls] if ls else []):
+        bpy.ops.mesh.select_all(action="DESELECT")
+        o.active_material_index = slot
+        bpy.ops.object.material_slot_select()
+        bpy.ops.mesh.inset(thickness=0.018, depth=-0.008, use_individual=False)
     bpy.ops.object.mode_set(mode="OBJECT")
     # the inset ring is still glass; repaint faces at the border of glass/paint as trim
     bm = bmesh.new()
@@ -397,6 +407,108 @@ def lamp(name, body, spec, front=True):
         o.data.materials.append(MATS["headlight" if front else "tail"])
         out.append(o)
     return out
+
+
+def skin_strip(name, body, path, widths, out_dir, material, offset=0.006, thick=0.012, nu=14, nv=4):
+    """A patch that hugs the body: centre line `path(u)` (u 0..1), half width `widths(u)` along `across(u)`,
+    projected onto the skin by rays coming from `out_dir(p)` (outward direction at a point)."""
+    out = []
+    for side in (-1, 1):
+        bm = bmesh.new()
+        grid = []
+        for i in range(nu + 1):
+            u = i / nu
+            c, across = path(u)
+            hw = widths(u)
+            row = []
+            for j in range(nv + 1):
+                v = -1 + 2 * j / nv
+                p = Vector((side * (c[0] + across[0] * hw * v), c[1] + across[1] * hw * v, c[2] + across[2] * hw * v))
+                n = Vector(out_dir(p, side)).normalized()
+                ok, loc, nor, _ = body.ray_cast(p + n * 0.6, -n)
+                if not ok:
+                    # from inside the car toward the point always meets the shell
+                    o = Vector((0, p.y - 0.35 * (1 if p.y > 0 else -1), p.z - 0.05))
+                    d = (p - o).normalized()
+                    ok, loc, nor, _ = body.ray_cast(o, d)
+                    if ok and nor.dot(d) < 0:
+                        nor = -nor
+                    if ok:
+                        nor = d if nor.dot(d) < 0 else nor
+                if not ok:
+                    loc, nor = p, n
+                row.append(bm.verts.new(loc + nor * offset))
+            grid.append(row)
+        for i in range(nu):
+            for j in range(nv):
+                q = (grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1])
+                bm.faces.new(q if side > 0 else tuple(reversed(q)))
+        o = new_obj(name, bm)
+        cen = sum((v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
+        if o.data.polygons[0].normal.dot(Vector((cen.x, cen.y * 0.3, 0.2))) < 0:
+            select_only(o)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.mesh.flip_normals()
+            bpy.ops.object.mode_set(mode="OBJECT")
+        if thick:
+            sol = o.modifiers.new("s", "SOLIDIFY")
+            sol.thickness = thick
+            sol.offset = 1
+            apply_all(o)
+        o.data.materials.append(material)
+        out.append(o)
+    return out
+
+
+def extras_207(spec, body):
+    L = spec["L"]
+    out = []
+    # big lower mouth with slats and a chrome lip, round fog lamps in the bumper corners
+    yf = end_y(body, 0, 0.42, True) or L / 2
+    out.append(box("mouth", (0.92, 0.06, 0.2), (0, yf - 0.028, 0.41), MATS["grille"], bevel=0.04))
+    for k in range(2):
+        out.append(box("slat", (0.86, 0.018, 0.01), (0, yf + 0.004, 0.38 + k * 0.065), MATS["trim"]))
+    out.append(box("lip", (0.96, 0.026, 0.014), (0, yf - 0.002, 0.515), MATS["chrome"], bevel=0.006))
+    for sx in (-1, 1):
+        yy = end_y(body, sx * 0.64, 0.4, True) or L / 2
+        out.append(cyl_y("fog", 0.055, 0.03, (sx * 0.64, yy - 0.005, 0.4), MATS["headlight"]))
+        out.append(cyl_y("fogring", 0.072, 0.02, (sx * 0.64, yy - 0.012, 0.4), MATS["trim"]))
+    # rear bumper: black lower band across the tailgate
+    yr = end_y(body, 0, 0.5, False) or -L / 2
+    out.append(box("rbumper", (1.42, 0.06, 0.15), (0, yr + 0.022, 0.47), MATS["trim"], bevel=0.03))
+    # slim upper grille between the lamps, under the hood edge
+    out.append(box("upgrille", (0.5, 0.05, 0.045), (0, (end_y(body, 0, 0.6, True) or L / 2) - 0.02, 0.6), MATS["grille"], bevel=0.015))
+    # black protective strip along the doors
+    def strip_path(u):
+        y = 1.0 - 2.0 * u
+        return (0.9, y, 0.5), (0.0, 0.0, 1.0)
+    out += skin_strip("doorstrip", body, strip_path, lambda u: 0.03, lambda p, sd: (sd, 0, 0), MATS["trim"],
+                      offset=0.004, thick=0.008, nu=16, nv=1)
+    # roof antenna at the back
+    ant = cyl("antenna", 0.008, 0.38, (0, -0.95, 1.55), MATS["trim"])
+    ant.rotation_euler = (-0.6, 0, 0)
+    apply_transform(ant)
+    out.append(ant)
+    out.append(box("antbase", (0.05, 0.08, 0.03), (0, -0.85, 1.425), MATS["trim"], bevel=0.01))
+    return out
+
+
+def cyl_y(name, r, depth, loc, material):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=r, depth=depth, location=loc, rotation=(math.pi / 2, 0, 0))
+    o = bpy.context.active_object
+    o.name = name
+    apply_transform(o)
+    o.data.materials.append(material)
+    return o
+
+
+def cyl(name, r, depth, loc, material):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=r, depth=depth, location=loc)
+    o = bpy.context.active_object
+    o.name = name
+    o.data.materials.append(material)
+    return o
 
 
 def plate(spec, body, front=True):
@@ -735,6 +847,71 @@ def pickup_bed(spec):
     return [o, bump] + rim
 
 
+def lamp_zone_207(t, th):
+    """Swept headlamp painted onto the shell: a wedge on the front corner that runs from the
+    bumper top up the fender, narrowing toward the windshield. Returns the slot or None."""
+    if t < 0.075:
+        # rear: tail lamps wrapping the corners just under the window, black bumper band low down
+        if th >= 0:
+            return 4 if (t < 0.05 and th <= 0.32) else None
+        s = -1 - th
+        if s >= 0.62 and t < 0.07:
+            return 4
+        if s <= 0.22 and t < 0.05:
+            return 2
+        return None
+    if th >= 0:
+        # upper surface (hood side edge): wedge from t 0.79 (narrow) to the nose (wide)
+        if 0.765 <= t <= 0.995:
+            u = (t - 0.765) / 0.23
+            if th <= 0.06 + 0.62 * u * u ** 0.2:
+                return 3
+        return None
+    # lower ring near the belt = upper part of the front face / fender top
+    s = -1 - th  # 0 bottom .. 1 belt
+    if 0.93 <= t <= 0.998 and s >= 0.5:
+        return 3
+    if 0.85 <= t < 0.93 and s >= 0.8:
+        return 3
+    return None
+
+
+def spec_207():
+    # the player's black 5-door hatch, after the cover art: long raked windshield, short tall nose,
+    # beltline rising to the back, swept headlamps up the fenders and a wide lower mouth
+    L, W = 4.03, 1.75
+    s = dict(
+        L=L, W=W, paint=MATS["paint"], stations=60, slots=[MATS["headlight"], MATS["tail"]], lamp_slot=[3, 4],
+        bottom=[(0, 0.44), (0.05, 0.3), (0.12, 0.22), (0.88, 0.22), (0.94, 0.25), (0.98, 0.3), (1, 0.38)],
+        belt=[(0, 0.95), (0.04, 1.01), (0.25, 1.03), (0.55, 0.97), (0.72, 0.91), (0.86, 0.84), (0.95, 0.75), (1, 0.58)],
+        top=[(0, 1.0), (0.012, 1.08), (0.03, 1.27), (0.06, 1.39), (0.09, 1.43), (0.3, 1.47), (0.5, 1.43), (0.62, 1.26),
+             (0.79, 0.95), (0.86, 0.9), (0.93, 0.84), (0.97, 0.77), (0.995, 0.67), (1, 0.6)],
+        width=[(0, 0.76), (0.04, 0.84), (0.1, 0.875), (0.84, 0.875), (0.95, 0.8), (1, 0.62)],
+        shoulder=[(0, 0.95), (0.5, 0.965), (1, 0.95)],
+        exp=[(0, 2.6), (0.06, 3.2), (0.48, 3.2), (0.62, 2.7), (0.8, 2.2), (1, 2.1)],
+        glass=[
+            (0.1, 0.36, 0.12, 0.98, 1),
+            (0.385, 0.6, 0.12, 0.98, 1),
+            (0.6, 0.785, 0.12, 0.62, 1),
+            (0.5, 0.8, 1.08, 1.571, 1),
+            (0.009, 0.075, 0.5, 1.571, 1),
+            (0.355, 0.39, 0.1, 1.0, 2),
+            (0.6, 0.785, 0.62, 1.08, 2),
+            lamp_zone_207,
+        ],
+        wheel_r=0.31, wheel_w=0.2, track=1.6, axles=[1.28, -1.28],
+        head=None,
+        tail=None,
+        plate_z=None,
+        mirror=(0.93, 1.0, 0.86), handles=[-0.22, 0.42], handle_z=0.95,
+        grille=[],
+        sill_z=0.33, doors=[0.86, -0.08, -0.82], door_top=1.0, door_lean=-0.12,
+    )
+    s["extra"] = [extras_207]
+    BODY_AWARE.add(extras_207)
+    return s
+
+
 def spec_taxi():
     s = spec_sedan()
     s["paint"] = MATS["paint_taxi"]
@@ -871,6 +1048,17 @@ def main():
     reset()
     materials()
     built = []
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    if only == "207":
+        car, wheels = build_car(spec_207(), "car_207")
+        root = bpy.data.objects.new("car_207_root", None)
+        link(root)
+        car.parent = root
+        bpy.data.objects.remove(wheels)
+        os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
+        bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_apply=True, export_yup=True)
+        print("TRIS 207", sum(len(p.vertices) - 2 for p in car.data.polygons))
+        return
     for key, fn in (("hatch", spec_hatch), ("sedan", spec_sedan), ("suv", spec_suv), ("pickup", spec_pickup),
                     ("taxi", spec_taxi), ("saeta", spec_bus), ("truck", spec_truck)):
         spec = fn()
