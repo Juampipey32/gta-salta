@@ -106,7 +106,7 @@ function createSculptedAlloyWheel() {
 
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x13151a, roughness: 0.84, metalness: 0.08 });
   const sideMat = new THREE.MeshStandardMaterial({ color: 0x1b1f27, roughness: 0.68, metalness: 0.12 });
-  const alloyMat = new THREE.MeshStandardMaterial({ color: 0xd9e0ea, roughness: 0.18, metalness: 0.92 });
+  const alloyMat = new THREE.MeshStandardMaterial({ color: 0xcfd5dd, roughness: 0.3, metalness: 0.62 });
   const discMat = new THREE.MeshStandardMaterial({ color: 0x8f97a3, roughness: 0.35, metalness: 0.85 });
   const caliperMat = new THREE.MeshStandardMaterial({ color: 0xc92626, roughness: 0.35, metalness: 0.4 });
 
@@ -127,9 +127,9 @@ function createSculptedAlloyWheel() {
   const lipGeo = new THREE.TorusGeometry(0.206, 0.016, 10, 24);
   lipGeo.rotateY(Math.PI / 2);
   const lipL = new THREE.Mesh(lipGeo, alloyMat);
-  lipL.position.x = -0.098;
+  lipL.position.x = -0.116;
   const lipR = lipL.clone();
-  lipR.position.x = 0.098;
+  lipR.position.x = 0.116;
   wheel.add(lipL, lipR);
 
   const barrelGeo = new THREE.CylinderGeometry(0.195, 0.195, 0.20, 20);
@@ -148,19 +148,19 @@ function createSculptedAlloyWheel() {
   wheel.add(caliper);
 
   // 5-twin-spoke Peugeot alloy rim
-  const spokeGeo = new THREE.BoxGeometry(0.028, 0.026, 0.195);
+  const spokeGeo = new THREE.BoxGeometry(0.034, 0.046, 0.2);
   for (let i = 0; i < 5; i++) {
     const baseAng = (i * Math.PI * 2) / 5;
     for (const pairOff of [-0.14, 0.14]) {
       const ang = baseAng + pairOff;
       const sp = new THREE.Mesh(spokeGeo, alloyMat);
-      sp.position.set(-0.088, Math.sin(ang) * 0.105, Math.cos(ang) * 0.105);
+      sp.position.set(-0.118, Math.sin(ang) * 0.105, Math.cos(ang) * 0.105);
       sp.rotation.x = -ang;
       wheel.add(sp);
     }
   }
 
-  const hubGeo = new THREE.CylinderGeometry(0.052, 0.058, 0.218, 16);
+  const hubGeo = new THREE.CylinderGeometry(0.05, 0.058, 0.262, 16);
   hubGeo.rotateZ(Math.PI / 2);
   wheel.add(new THREE.Mesh(hubGeo, alloyMat));
 
@@ -386,10 +386,11 @@ export function createPeugeot207(plateTexture) {
   bodyPivot.add(lionFrame, lionSilver);
 
   const headMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: 0xb9c1cc,
     emissive: 0xfff2d2,
     emissiveIntensity: 2.8,
-    roughness: 0.08,
+    roughness: 0.12,
+    metalness: 0.7,
   });
   const headGlowTex = makeRadialGlowTexture(255, 240, 200);
   const brakeGlowTex = makeRadialGlowTexture(255, 35, 35);
@@ -600,6 +601,8 @@ export function createPeugeot207(plateTexture) {
         else old.push(o);
       });
       for (const o of old) o.visible = false;
+      // brake glow sits on the new wraparound tail lamps
+      for (const s of brakeSprites) s.position.set(Math.sign(s.position.x) * 0.74, 0.92, box.max.z + 0.03);
       bodyPivot.add(body);
     })
     .catch((e) => console.warn("el 207 nuevo no cargó, queda el de antes", e));
