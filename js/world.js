@@ -1,5 +1,6 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { buildStreets } from "./streets.js";
+import { buildFacadeDetails } from "./facades.js";
 
 function mergeGeometries(geos) {
   if (!geos.length) return null;
@@ -717,7 +718,8 @@ export function buildSaltaWorld(scene, worldData, textures) {
         uv.setXY(
           i,
           uv.getX(i) * Math.max(1, Math.round(span / 10)),
-          uv.getY(i) * Math.max(1, Math.round(h / 10))
+          // the commercial texture is a 5-storey block with shops at the bottom: keep its storeys ~3 m tall
+          uv.getY(i) * (style === "commercial" ? h / 15 : Math.max(1, Math.round(h / 10)))
         );
       }
     }
@@ -853,6 +855,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
   // 5B. Row houses along every urban street, front wall on the sidewalk line like real Salta blocks
   let fillerCount = 0;
+  const rowHouses = [];
   const MAX_FILLERS = 6000;
   const frand = seededRand(9182026);
   // fill from the city centre outwards, so the blocks people actually drive through get done first
@@ -916,11 +919,15 @@ export function buildSaltaWorld(scene, worldData, textures) {
         else h = 4.6 + frand() * 3.2;
 
         addBoxBuilding(cx, cz, w, d, h, yaw, style, frand);
+        rowHouses.push({ cx, cz, baseY: getHeightAt(cx, cz) - 0.45, w, d, h, yaw, style, front: -side });
         fillerCount++;
         cursor += w + (suburb ? 2 + frand() * 3 : frand() < 0.8 ? 0.02 : 1.2 + frand() * 2);
       }
     }
   }
+
+  // 3D doors, balconies, grilles, shop windows, awnings and signs on the row houses
+  const facadeDetails = buildFacadeDetails(scene, rowHouses);
 
   // window cells per facade texture repeat (columns, rows)
   const WINDOW_GRIDS = { colonial: [3, 2], chalet: [2, 2], commercial: [4, 5], industrial: [6, 1] };
@@ -1812,12 +1819,17 @@ export function buildSaltaWorld(scene, worldData, textures) {
       }
       crossGlow.material.opacity = 0.25 + nightFactor * 0.7;
       streets.setNightFactor(nightFactor);
+      facadeDetails.setNightFactor(nightFactor);
     },
     setDetailDistance(d) {
       streets.setDetailDistance(d);
+      facadeDetails.setDetailDistance(d);
     },
+    facadeStats: facadeDetails.count,
+    rowHouses,
     update(timeSec, px = 0, pz = 0) {
       streets.updateVisibility(px, pz);
+      facadeDetails.updateVisibility(px, pz);
       // Mission beacon pulse
       const pulse = 1 + Math.sin(timeSec * 3.5) * 0.07;
       missionMarker.scale.set(pulse, 1, pulse);
