@@ -76,6 +76,136 @@ function exaggerateClip(clip, amount, name) {
   return out;
 }
 
+// Short salt-and-pepper beard, like the reference photo: a thin skinned layer over the
+// jaw, chin and upper lip of the body mesh, following the same bones. Its tone is a
+// grey stubble shadow, a little uneven from vertex to vertex.
+// How much beard a point gets, in the model's space (x right, y up, z forward), 0..1.
+function beardWeight(x, y, z) {
+  const ax = Math.abs(x);
+  const back = -z; // distance behind the face plane, negative in front
+  const lower = y - (1.49 + 0.6 * Math.max(0, back + 0.075)); // under the jaw, only toward the front of the neck
+  const ear = -0.035 - back; // stops in front of the ears
+  const near = THREE.MathUtils.clamp((back + 0.095) / 0.025, 0, 1);
+  const top = THREE.MathUtils.lerp(1.569 + 0.3 * Math.max(0, ax - 0.022), 1.628, near) - y; // cheek line, sideburns
+  let lips = 1;
+  if (back < -0.135) {
+    const e = (ax / 0.026) ** 2 + ((y - 1.556) / 0.0105) ** 2;
+    lips = (Math.sqrt(e) - 1) * 0.01;
+  }
+  return THREE.MathUtils.clamp(Math.min(lower, ear, top, lips) / 0.007, 0, 1);
+}
+
+// The hair sits close to the head and reads grey, like the photo: pull it in a little
+// toward the middle of the skull and cool its colour.
+function trimHair(model) {
+  let hair = null;
+  model.traverse((o) => { if (o.isSkinnedMesh && o.name === "hair") hair = o; });
+  if (!hair) return;
+  model.updateMatrixWorld(true);
+  const toModel = model.matrixWorld.clone().invert().multiply(hair.matrixWorld);
+  const back = toModel.clone().invert();
+  const pos = hair.geometry.attributes.position;
+  const P = new Float32Array(pos.count * 3);
+  const c = new THREE.Vector3(0, 1.62, 0.055);
+  const v = new THREE.Vector3(), r = new THREE.Vector3(), o = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    o.fromBufferAttribute(pos, i);
+    v.copy(o);
+    hair.applyBoneTransform(i, v);
+    v.applyMatrix4(toModel);
+    r.set(c.x + (v.x - c.x) * 0.94, c.y + (v.y - c.y) * 0.97, c.z + (v.z - c.z) * 0.95);
+    // move the bind-space vertex by the same amount (the head bones are not rotated at rest)
+    r.applyMatrix4(back);
+    v.applyMatrix4(back);
+    P[i * 3] = o.x + (r.x - v.x); P[i * 3 + 1] = o.y + (r.y - v.y); P[i * 3 + 2] = o.z + (r.z - v.z);
+  }
+  hair.geometry.setAttribute("position", new THREE.BufferAttribute(P, 3));
+  hair.geometry.computeBoundingSphere();
+  if (hair.material && hair.material.color) hair.material.color.setRGB(0.84, 0.86, 0.9);
+}
+
+function addStubble(model) {
+  let body = null;
+  model.traverse((o) => { if (o.isSkinnedMesh && o.name === "body") body = o; });
+  if (!body) return null;
+  model.updateMatrixWorld(true);
+  const toModel = model.matrixWorld.clone().invert().multiply(body.matrixWorld);
+  const geo = body.geometry;
+  const pos = geo.attributes.position, nor = geo.attributes.normal;
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+  const n = pos.count;
+  const w = new Float32Array(n);
+  const mp = new Float32Array(n * 3);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    body.applyBoneTransform(i, v);
+    v.applyMatrix4(toModel);
+    mp[i * 3] = v.x; mp[i * 3 + 1] = v.y; mp[i * 3 + 2] = v.z;
+    w[i] = v.y > 1.45 ? beardWeight(v.x, v.y, v.z) : 0;
+  }
+  const idx = geo.index ? geo.index.array : Array.from({ length: n }, (_, i) => i);
+  const keep = [];
+  for (let f = 0; f < idx.length; f += 3) {
+    const a = idx[f], b = idx[f + 1], c = idx[f + 2];
+    if (w[a] + w[b] + w[c] > 0) keep.push(a, b, c);
+  }
+  if (!keep.length) return null;
+  const map = new Map();
+  const order = [];
+  for (const i of keep) if (!map.has(i)) { map.set(i, order.length); order.push(i); }
+  const m = order.length;
+  const P = new Float32Array(m * 3), N = new Float32Array(m * 3), UV = new Float32Array(m * 2), C = new Float32Array(m * 4);
+  const SI = new Uint16Array(m * 4), SW = new Float32Array(m * 4);
+  const scale = new THREE.Vector3().setFromMatrixScale(toModel).x || 1;
+  const lift = 0.0011 / scale; // a hair above the skin, in the body's own units
+  const nv = new THREE.Vector3();
+  order.forEach((i, k) => {
+    v.fromBufferAttribute(pos, i);
+    nv.fromBufferAttribute(nor, i).normalize();
+    P[k * 3] = v.x + nv.x * lift; P[k * 3 + 1] = v.y + nv.y * lift; P[k * 3 + 2] = v.z + nv.z * lift;
+    N[k * 3] = nv.x; N[k * 3 + 1] = nv.y; N[k * 3 + 2] = nv.z;
+    const x = mp[i * 3], y = mp[i * 3 + 1], z = mp[i * 3 + 2];
+    UV[k * 2] = (Math.atan2(x, z) * 0.09) / 0.05;
+    UV[k * 2 + 1] = y / 0.05;
+    C[k * 4] = C[k * 4 + 1] = C[k * 4 + 2] = 1;
+    const h = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
+    C[k * 4 + 3] = w[i] * (0.55 + 0.25 * h);
+    SI[k * 4] = si.getX(i); SI[k * 4 + 1] = si.getY(i); SI[k * 4 + 2] = si.getZ(i); SI[k * 4 + 3] = si.getW(i);
+    SW[k * 4] = sw.getX(i); SW[k * 4 + 1] = sw.getY(i); SW[k * 4 + 2] = sw.getZ(i); SW[k * 4 + 3] = sw.getW(i);
+  });
+  const g2 = new THREE.BufferGeometry();
+  g2.setAttribute("position", new THREE.BufferAttribute(P, 3));
+  g2.setAttribute("normal", new THREE.BufferAttribute(N, 3));
+  g2.setAttribute("uv", new THREE.BufferAttribute(UV, 2));
+  g2.setAttribute("color", new THREE.BufferAttribute(C, 4));
+  g2.setAttribute("skinIndex", new THREE.BufferAttribute(SI, 4));
+  g2.setAttribute("skinWeight", new THREE.BufferAttribute(SW, 4));
+  g2.setIndex(keep.map((i) => map.get(i)));
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#8c8680"),
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    roughness: 0.92,
+    metalness: 0,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  mat.name = "barba";
+  const beard = new THREE.SkinnedMesh(g2, mat);
+  beard.name = "barba";
+  beard.position.copy(body.position);
+  beard.quaternion.copy(body.quaternion);
+  beard.scale.copy(body.scale);
+  beard.frustumCulled = false;
+  beard.renderOrder = 2;
+  body.parent.add(beard);
+  beard.bind(body.skeleton, body.bindMatrix);
+  return beard;
+}
+
 function makeFeetShadow() {
   const c = document.createElement("canvas");
   c.width = 64;
@@ -219,7 +349,10 @@ export function createPlayerCharacter() {
         o.frustumCulled = false; // skinned bounds don't follow the animation
         const m = o.material;
         if (m && m.isMeshStandardMaterial) {
-          if (/body/.test(o.name)) m.roughness = 0.55;
+          if (/body/.test(o.name)) {
+            m.roughness = 0.55;
+            m.color.set("#d2ac96"); // warmer, a little tanned, like the photo
+          }
           m.envMapIntensity = 0.8;
         }
       }
@@ -253,6 +386,9 @@ export function createPlayerCharacter() {
 
     let spine = null;
     model.traverse((o) => { if (o.isBone && o.name === "spine_03") spine = o; });
+
+    trimHair(model);
+    addStubble(model);
 
     body.visible = false;
     root.add(model);
