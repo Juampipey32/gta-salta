@@ -113,7 +113,8 @@ export class GameAudio {
     this.skidGain.gain.setTargetAtTime(skid, now, 0.04);
   }
 
-  playHorn() {
+  // vol: 1 for mine, less for another player's far away
+  playHorn(vol = 1) {
     this.init();
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
@@ -123,7 +124,7 @@ export class GameAudio {
       osc.type = "sawtooth";
       osc.frequency.value = freq;
       g.gain.setValueAtTime(0.001, now);
-      g.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.002, 0.12 * vol), now + 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       osc.connect(g);
       g.connect(this.master);

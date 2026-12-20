@@ -1,0 +1,13 @@
+{
+  "name": "gta-salta-servidor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor multijugador de GTA Salta Capital",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test prueba.test.mjs"
+  },
+  "dependencies": { "ws": "^8.23.4" }
+}

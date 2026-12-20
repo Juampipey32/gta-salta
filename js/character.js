@@ -1,6 +1,7 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { GLTFLoader } from "../vendor/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "../vendor/jsm/libs/meshopt_decoder.module.js";
+import { clone as cloneSkinned } from "../vendor/jsm/utils/SkeletonUtils.js";
 
 // Realistic player: MakeHuman body (CC0) exported by Dramatis, animated with the
 // Walk_Loop clip of Quaternius' Universal Animation Library (CC0). See assets/models/CREDITS.md.
@@ -459,6 +460,58 @@ function makeFeetShadow() {
   return new THREE.CanvasTexture(c);
 }
 
+// The dressed body and its clips are prepared once; every player shows a copy that shares them
+let template = null;
+function getTemplate() {
+  if (!template) {
+    template = buildTemplate();
+    template.catch(() => (template = null));
+  }
+  return template;
+}
+
+async function buildTemplate() {
+  const loader = getLoader();
+  const [charGltf, walkGltf] = await Promise.all([loader.loadAsync(MODEL_URL), loader.loadAsync(WALK_URL)]);
+  const model = charGltf.scene;
+  model.rotation.y = Math.PI; // export faces +Z, the game's forward is -Z
+  let pelvis = null;
+  model.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = false; // skinned bounds don't follow the animation
+      const m = o.material;
+      if (m && m.isMeshStandardMaterial) {
+        if (/body/.test(o.name)) {
+          m.roughness = 0.55;
+          m.color.set("#d2ac96"); // warmer, a little tanned, like the photo
+        }
+        m.envMapIntensity = 0.8;
+      }
+    }
+    if (o.isBone && o.name === "pelvis") pelvis = o;
+  });
+
+  // Scale the clip's hip motion to this body's hip height
+  let walkSrc = walkGltf.animations.find((a) => a.name === "Walk_Loop") || walkGltf.animations[0];
+  let ualHip = 1;
+  walkGltf.scene.traverse((o) => { if (o.name === "pelvis") ualHip = o.position.length() || 1; });
+  const hipScale = pelvis ? pelvis.position.length() / ualHip : 1;
+  const walk = fitClip(walkSrc, hipScale);
+  const jog = exaggerateClip(walk, 1.45, "Jog");
+  // Idle: the two foot-contact poses of the walk blended half and half, so the
+  // legs come together and the arms hang. A slow breath rides on top.
+  const idleA = poseClip(walk, IDLE_PHASE * walk.duration, "IdleA");
+  const idleB = poseClip(walk, (IDLE_PHASE + 0.5) * walk.duration, "IdleB");
+
+  trimHair(model);
+  addStubble(model);
+  addBareLimbs(model);
+  dressLikePhoto(model);
+  return { base: model, walk, jog, idleA, idleB };
+}
+
 export function createPlayerCharacter() {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -577,41 +630,18 @@ export function createPlayerCharacter() {
   let real = null; // set once the realistic model has loaded
 
   async function loadRealistic() {
-    const loader = getLoader();
-    const [charGltf, walkGltf] = await Promise.all([loader.loadAsync(MODEL_URL), loader.loadAsync(WALK_URL)]);
-    const model = charGltf.scene;
-    model.rotation.y = Math.PI; // export faces +Z, the game's forward is -Z
-    let pelvis = null;
+    const { base, walk, jog, idleA, idleB } = await getTemplate();
+    const model = cloneSkinned(base);
+    // clone() leaves this one out
+    const from = [];
+    base.traverse((o) => from.push(o));
+    let n = 0;
     model.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-        o.frustumCulled = false; // skinned bounds don't follow the animation
-        const m = o.material;
-        if (m && m.isMeshStandardMaterial) {
-          if (/body/.test(o.name)) {
-            m.roughness = 0.55;
-            m.color.set("#d2ac96"); // warmer, a little tanned, like the photo
-          }
-          m.envMapIntensity = 0.8;
-        }
-      }
-      if (o.isBone && o.name === "pelvis") pelvis = o;
+      const d = from[n++].customDepthMaterial;
+      if (d) o.customDepthMaterial = d;
     });
 
-    // Scale the clip's hip motion to this body's hip height
-    let walkSrc = walkGltf.animations.find((a) => a.name === "Walk_Loop") || walkGltf.animations[0];
-    let ualHip = 1;
-    walkGltf.scene.traverse((o) => { if (o.name === "pelvis") ualHip = o.position.length() || 1; });
-    const hipScale = pelvis ? pelvis.position.length() / ualHip : 1;
-    const walk = fitClip(walkSrc, hipScale);
-    const jog = exaggerateClip(walk, 1.45, "Jog");
-
     const mixer = new THREE.AnimationMixer(model);
-    // Idle: the two foot-contact poses of the walk blended half and half, so the
-    // legs come together and the arms hang. A slow breath rides on top.
-    const idleA = poseClip(walk, IDLE_PHASE * walk.duration, "IdleA");
-    const idleB = poseClip(walk, (IDLE_PHASE + 0.5) * walk.duration, "IdleB");
     const actions = {
       walk: mixer.clipAction(walk),
       jog: mixer.clipAction(jog),
@@ -626,11 +656,6 @@ export function createPlayerCharacter() {
 
     let spine = null;
     model.traverse((o) => { if (o.isBone && o.name === "spine_03") spine = o; });
-
-    trimHair(model);
-    addStubble(model);
-    addBareLimbs(model);
-    dressLikePhoto(model);
 
     body.visible = false;
     root.add(model);

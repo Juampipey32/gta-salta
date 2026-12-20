@@ -16,6 +16,7 @@ import { GameAudio } from "./audio.js";
 import { createRouter, RouteGuide } from "./gps.js";
 import { WorldMarkers } from "./markers.js";
 import { MISSIONS, TALLER, MissionManager, makeRide } from "./missions.js";
+import { Online, OnlineMenu } from "./online.js";
 import { Progress, UPGRADES, pesos, clock } from "./progress.js";
 
 const $ = (id) => document.getElementById(id);
@@ -157,6 +158,9 @@ class GameApp {
 
     this.player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, grounded: true, speed: 0 };
 
+    this.onlineMenu = new OnlineMenu();
+    this.online = null; // set when playing with others
+
     this.bindMenuEvents();
   }
 
@@ -229,6 +233,8 @@ class GameApp {
       this.applyQuality(this.qualityKey);
       this.syncTouchVisibility();
       this.beginPlay();
+      const who = this.onlineMenu.choice();
+      if (who) this.online = new Online(this, this.onlineMenu.url, who);
 
       this.started = true;
       $("loading-overlay").hidden = true;
@@ -936,6 +942,18 @@ class GameApp {
     }
   }
 
+  honk() {
+    this.audio.playHorn();
+    if (this.inCar) this.online?.honk();
+  }
+
+  // The 207 hit another car
+  crash(speed) {
+    this.shake = Math.min(0.65, speed * 0.032);
+    this.carPhys.health = Math.max(0, this.carPhys.health - Math.min(18, speed * 0.65));
+    this.audio.playCrash(Math.min(1, speed / 18));
+  }
+
   showToast(text, duration = 3000) {
     const el = $("toast-banner");
     el.textContent = text;
@@ -980,7 +998,7 @@ class GameApp {
         this.peugeot.setLights(on);
         this.showToast(on ? "Luces encendidas" : "Luces apagadas", 1400);
       } else if (code === "KeyH") {
-        this.audio.playHorn();
+        this.honk();
       } else if (code === "KeyQ") {
         const st = this.audio.cycleRadio();
         $("radio-label").textContent = st;
@@ -990,6 +1008,8 @@ class GameApp {
         const next = order[(order.indexOf(this.timeKey) + 1) % order.length];
         this.applyTimeOfDay(next);
         this.showToast("Horario: " + TIME_PRESETS[next].label, 1600);
+      } else if (code === "Enter") {
+        this.online?.togglePanel(true, true);
       } else if (code === "KeyR") {
         this.unstuckCar();
       }
@@ -1083,6 +1103,7 @@ class GameApp {
 
     // HUD Buttons
     $("btn-menu-toggle").addEventListener("click", () => {
+      this.online?.togglePanel(false);
       $("quick-drawer").hidden = !$("quick-drawer").hidden;
     });
     $("btn-mute").addEventListener("click", () => {
@@ -1161,7 +1182,7 @@ class GameApp {
     $("t-cam").addEventListener("click", () => {
       this.camMode = (this.camMode + 1) % 3;
     });
-    $("t-horn").addEventListener("click", () => this.audio.playHorn());
+    $("t-horn").addEventListener("click", () => this.honk());
     $("t-lights").addEventListener("click", () => this.peugeot.setLights(!this.peugeot.getLights()));
   }
 
@@ -1285,7 +1306,7 @@ class GameApp {
       handbrake: this.keys.has("Space") || this.touchState.handbrake,
     };
 
-    const res = this.carPhys.step(dt, input);
+    const res = (this.lastDrive = this.carPhys.step(dt, input));
     if (res.impact > 4.5) {
       this.shake = Math.min(0.6, res.impact * 0.03);
       this.audio.playCrash(Math.min(1, res.impact / 20));
@@ -1544,6 +1565,7 @@ class GameApp {
     this.watchFrameRate(rawDt, now);
 
     if (this.paused) {
+      this.online?.update(dt);
       this.postfx.render(dt);
       requestAnimationFrame((t) => this.loop(t));
       return;
@@ -1559,6 +1581,7 @@ class GameApp {
         this.carPhys.step(sdt, { throttle: 0, brake: 0, steer: 0, handbrake: true });
         this.stepPlayerOnFoot(sdt);
       }
+      this.online?.collide(sdt);
     }
     if (!this.inCar) this.audio.updateVehicle(false, 0, 0, 0);
 
@@ -1589,22 +1612,19 @@ class GameApp {
     }
 
     // Update traffic, world animations (Teleférico, semáforos, Cosalta gate), sky & smoke
-    this.traffic.update(dt, px, pz, this.carPhys, this.inCar, (impactSpd) => {
-      this.shake = Math.min(0.65, impactSpd * 0.032);
-      this.carPhys.health = Math.max(0, this.carPhys.health - Math.min(18, impactSpd * 0.65));
-      this.audio.playCrash(Math.min(1, impactSpd / 18));
-    });
+    this.traffic.update(dt, px, pz, this.carPhys, this.inCar, (impactSpd) => this.crash(impactSpd));
     const tSec = now / 1000;
     this.world.update(tSec, px, pz);
     this.trees?.update(dt, px, pz);
     this.updateSmoke(dt);
+    this.online?.update(dt);
 
     // Camera + Sky + Minimap + HUD
     this.updateCamera(dt, px, py, pz, pyaw);
     this.sky.update(tSec, this.camera.position);
     const stInfo = this.world.getStreetInfoAt(px, pz);
     this.updateMissionAndHud(px, pz, stInfo, dt, tSec);
-    this.minimap.render(px, pz, pyaw, this.carPhys.x, this.carPhys.z, this.inCar, this.traffic.vehicles, this.guide, this.pins);
+    this.minimap.render(px, pz, pyaw, this.carPhys.x, this.carPhys.z, this.inCar, this.traffic.vehicles, this.guide, this.pins, this.online?.players.dots());
 
     this.postfx.render(dt);
     requestAnimationFrame((t) => this.loop(t));

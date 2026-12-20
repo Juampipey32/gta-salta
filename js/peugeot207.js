@@ -2,6 +2,18 @@ import * as THREE from "../vendor/three.module.min.js";
 import { GLTFLoader } from "../vendor/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "../vendor/jsm/libs/meshopt_decoder.module.js";
 
+// One download for every 207 in the game
+let bodyPromise = null;
+function loadBody() {
+  if (!bodyPromise) {
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    bodyPromise = loader.loadAsync("./assets/autos/207.glb").then((g) => g.scene);
+    bodyPromise.catch(() => (bodyPromise = null));
+  }
+  return bodyPromise;
+}
+
 function makeRadialGlowTexture(r, g, b) {
   const c = document.createElement("canvas");
   c.width = 128;
@@ -173,7 +185,8 @@ const WHEEL_X = 0.665;
 const FRONT_AXLE = -1.239;
 const REAR_AXLE = 1.228;
 
-export function createPeugeot207(plateTexture) {
+// remote: another player's car. Its lamps shine but light nothing: real lights are too dear per car.
+export function createPeugeot207(plateTexture, { remote = false } = {}) {
   const group = new THREE.Group();
   const bodyPivot = new THREE.Group();
   group.add(bodyPivot);
@@ -449,7 +462,7 @@ export function createPeugeot207(plateTexture) {
   const spotR = new THREE.SpotLight(0xfff1d2, 0, 62, Math.PI / 4.0, 0.55, 1.35);
   spotR.position.set(0.58, 0.65, -2.04);
   spotR.target = spotTarget;
-  bodyPivot.add(spotL, spotR);
+  if (!remote) bodyPivot.add(spotL, spotR);
 
   // 5. REAR HATCHBACK FASCIA
   const tailMat = new THREE.MeshStandardMaterial({
@@ -570,12 +583,9 @@ export function createPeugeot207(plateTexture) {
   // The real body (assets/autos/207.glb, see CREDITS.md there) replaces the built-in shell once it
   // loads. Its lamps reuse headMat and tailMat, so the light switch and the brake lights keep working.
   // The windows are tinted and opaque, so cabin and driver go away with the old shell.
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  loader
-    .loadAsync("./assets/autos/207.glb")
-    .then((gltf) => {
-      const body = gltf.scene.getObjectByName("car_207_root") || gltf.scene;
+  loadBody()
+    .then((scene) => {
+      const body = (scene.getObjectByName("car_207_root") || scene).clone();
       const tintMat = new THREE.MeshPhysicalMaterial({
         color: 0x0c1218,
         metalness: 0.1,
@@ -649,6 +659,13 @@ export function createPeugeot207(plateTexture) {
     wheels: { fl, fr, rl, rr },
     flSteer,
     frSteer,
+    setColor(hex) {
+      paintMat.color.setHex(hex);
+      // only black keeps the mirror finish: light paints look like bare metal with it
+      const black = hex === 0x090b10;
+      paintMat.metalness = black ? 0.78 : 0.3;
+      paintMat.roughness = black ? 0.13 : 0.3;
+    },
     setLights(on) {
       lightsOn = !!on;
       syncLights();
