@@ -18,6 +18,9 @@ Cambios propios: se sacaron dientes, lengua y gestos faciales, y se repintaron l
 zapatillas y el pelo para que el protagonista se parezca a la referencia (camisa azul marino
 abierta, remera gris, jean oscuro, zapatillas marrones de suela blanca, pelo corto canoso).
 
+En el juego (`js/character.js`) se le cambia la ropa: remera roja con escudo y cuello blanco, short
+azul y zapatillas rojas. Los brazos y las piernas descubiertos se modelan ahí mismo.
+
 `caminar.glb` es la animación `Walk_Loop` de la Universal Animation Library de Quaternius
 (CC0-1.0). El trote y la pose quieta se arman en el juego a partir de esa misma caminata.
 

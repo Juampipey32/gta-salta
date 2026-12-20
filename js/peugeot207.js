@@ -167,6 +167,12 @@ function createSculptedAlloyWheel() {
   return wheel;
 }
 
+// Wheels of the modelled 207, in metres
+const WHEEL_R = 0.285;
+const WHEEL_X = 0.665;
+const FRONT_AXLE = -1.239;
+const REAR_AXLE = 1.228;
+
 export function createPeugeot207(plateTexture) {
   const group = new THREE.Group();
   const bodyPivot = new THREE.Group();
@@ -561,48 +567,77 @@ export function createPeugeot207(plateTexture) {
   };
   syncLights();
 
-  // The body modelled in Blender (assets/autos/207.glb) replaces the built-in shell once it loads.
-  // Lights, wheels, interior, plates and driver stay, and the lamps reuse headMat and tailMat,
-  // so the light switch and the brake lights keep working.
+  // The real body (assets/autos/207.glb, see CREDITS.md there) replaces the built-in shell once it
+  // loads. Its lamps reuse headMat and tailMat, so the light switch and the brake lights keep working.
+  // The windows are tinted and opaque, so cabin and driver go away with the old shell.
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   loader
     .loadAsync("./assets/autos/207.glb")
     .then((gltf) => {
       const body = gltf.scene.getObjectByName("car_207_root") || gltf.scene;
+      const tintMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0c1218,
+        metalness: 0.1,
+        roughness: 0.05,
+        clearcoat: 1.0,
+        envMapIntensity: 1.3,
+      });
+      const lampMat = new THREE.MeshPhysicalMaterial({
+        color: 0x6d7782,
+        metalness: 0.85,
+        roughness: 0.22,
+        clearcoat: 1.0,
+        envMapIntensity: 1.2,
+      });
       const byName = {
         paint: paintMat,
-        glass: glassMat,
+        glass: tintMat,
+        lamp: lampMat,
         headlight: headMat,
         tail: tailMat,
         trim: trimBlackMat,
-        grille: trimBlackMat,
-        seam: trimBlackMat,
-        liner: trimBlackMat,
         chrome: chromeMat,
       };
-      const box = new THREE.Box3();
       body.traverse((o) => {
         if (!o.isMesh) return;
         const m = byName[o.material.name];
         if (m) o.material = m;
-        o.castShadow = o.material === paintMat;
+        o.castShadow = true;
         o.receiveShadow = o.material === paintMat;
       });
-      box.setFromObject(body);
-      const keep = new Set();
-      driverMesh.traverse((o) => keep.add(o));
-      const old = [];
       bodyPivot.traverse((o) => {
-        if (!o.isMesh || keep.has(o)) return;
-        if (o.material === interiorMat) return;
-        if (o.userData.keep === "front") o.position.z = box.min.z - 0.012;
-        else if (o.userData.keep === "rear") o.position.z = box.max.z + 0.012;
-        else old.push(o);
+        if (!o.isMesh) return;
+        if (o.userData.keep === "front") o.position.set(0, 0.252, -2.045);
+        else if (o.userData.keep === "rear") o.position.set(0, 0.735, 1.79);
+        else o.visible = false;
       });
-      for (const o of old) o.visible = false;
-      // brake glow sits on the new wraparound tail lamps
-      for (const s of brakeSprites) s.position.set(Math.sign(s.position.x) * 0.74, 0.92, box.max.z + 0.03);
+      driverMesh.removeFromParent();
+
+      for (const s of headGlowSprites) s.position.set(Math.sign(s.position.x) * 0.58, 0.71, -1.82);
+      for (const s of brakeSprites) s.position.set(Math.sign(s.position.x) * 0.68, 0.84, 1.78);
+
+      // dark wheel wells behind the turning wheels
+      const wellMat = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 1, side: THREE.DoubleSide });
+      const disc = new THREE.CircleGeometry(0.34, 24);
+      const arch = new THREE.CylinderGeometry(0.325, 0.325, 0.2, 20, 1, true, 0, Math.PI);
+      arch.rotateZ(Math.PI / 2);
+      for (const side of [-1, 1]) {
+        for (const z of [FRONT_AXLE, REAR_AXLE]) {
+          const back = new THREE.Mesh(disc, wellMat);
+          back.rotation.y = Math.PI / 2;
+          back.position.set(side * 0.53, WHEEL_R, z);
+          const top = new THREE.Mesh(arch, wellMat);
+          top.position.set(side * 0.63, WHEEL_R, z);
+          body.add(back, top);
+        }
+      }
+      const k = WHEEL_R / 0.312;
+      for (const w of [fl, fr, rl, rr]) w.scale.setScalar(k);
+      flSteer.position.set(-WHEEL_X, WHEEL_R, FRONT_AXLE);
+      frSteer.position.set(WHEEL_X, WHEEL_R, FRONT_AXLE);
+      rl.position.set(-WHEEL_X, WHEEL_R, REAR_AXLE);
+      rr.position.set(WHEEL_X, WHEEL_R, REAR_AXLE);
       bodyPivot.add(body);
     })
     .catch((e) => console.warn("el 207 nuevo no cargó, queda el de antes", e));
