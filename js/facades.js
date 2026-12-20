@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { setAttached } from "./attach.js";
 import { mergeGeometries } from "../vendor/jsm/utils/BufferGeometryUtils.js";
 
 // 3D street-level detail on the row houses: real balconies with iron railings, wooden doors and
@@ -454,7 +455,6 @@ export function buildFacadeDetails(scene, houses) {
       im.receiveShadow = true;
       im.matrixAutoUpdate = false;
       im.name = "fachada_" + name;
-      scene.add(im);
       let cell = cells.get(key);
       if (!cell) {
         const [gx, gz] = key.split(",").map(Number);
@@ -470,7 +470,7 @@ export function buildFacadeDetails(scene, houses) {
   const apply = () => {
     for (const cell of cells.values()) {
       const on = Math.hypot(cell.x - lastX, cell.z - lastZ) < range + CELL * 0.7;
-      for (const m of cell.meshes) m.visible = on;
+      for (const m of cell.meshes) setAttached(scene, m, on);
     }
   };
 

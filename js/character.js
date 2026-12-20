@@ -651,7 +651,11 @@ export function createPlayerCharacter() {
     const scale = moving ? THREE.MathUtils.clamp(speed / WALK_NATURAL_SPEED, 0.6, running ? 2.6 : 2.2) : 1;
     r.actions.walk.timeScale = isGrounded ? scale : 0.15;
     r.actions.jog.timeScale = isGrounded ? scale : 0.15;
+    // The mixer skips bones whose pose did not change, so last frame's lean has to come off first
+    // or it piles up while standing still
+    if (r.spine && r.spineBase) r.spine.quaternion.copy(r.spineBase);
     r.mixer.update(dt);
+    if (r.spine) r.spineBase = (r.spineBase || new THREE.Quaternion()).copy(r.spine.quaternion);
     // lean into a run, breathe when still (applied after the mixer)
     r.breath += dt;
     if (r.spine) r.spine.rotateX((running && moving ? 0.12 : 0.02) * (r.w.jog + r.w.walk * 0.3) + Math.sin(r.breath * 1.9) * 0.012 * r.w.idle);

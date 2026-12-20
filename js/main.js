@@ -146,6 +146,7 @@ class GameApp {
     this.playerVel = { x: 0, z: 0 };
     this.mouseSens = loadMouseSens();
     this.autoQuality = { on: !/[?&](debug|noauto)\b/.test(location.search), t0: 0, frames: 0, acc: 0, until: 0 };
+    this.renderScale = { on: !/[?&](debug|noauto)\b/.test(location.search), k: 1, t0: 0, frames: 0, acc: 0, smooth: 0, wait: 4, lastUp: 0 };
 
     this.progress = new Progress(safeStorage());
     this.missions = null;
@@ -472,6 +473,9 @@ class GameApp {
     this.qualityKey = key;
     this.trees?.setQuality(key);
     const q = QUALITY_SETTINGS[key] || QUALITY_SETTINGS.medium;
+    this.renderScale.k = 1;
+    this.postfx.scale = 1;
+    this.renderScale.t0 = performance.now() + 4000; // let shaders and tiles settle first
     this.renderer.setPixelRatio(q.pixelRatio);
     this.renderer.shadowMap.enabled = q.shadows;
     this.sunLight.castShadow = q.shadows;
@@ -1442,6 +1446,39 @@ class GameApp {
     $("hud-health-fill").style.width = `${Math.round(this.carPhys.health)}%`;
   }
 
+  // First thing to give when the frame rate falls: the inner resolution of the 3D picture, in
+  // steps down to 60 %. It comes back once it is smooth. Quality only drops if this was not enough.
+  watchResolution(rawDt, now) {
+    const rs = this.renderScale;
+    if (!rs.on || document.hidden || rawDt > 0.5 || now < rs.t0) return;
+    rs.frames++;
+    rs.acc += rawDt;
+    if (rs.acc < 1.5) return;
+    const fps = rs.frames / rs.acc;
+    rs.frames = 0;
+    rs.acc = 0;
+    let k = rs.k;
+    if (fps < 40) {
+      k = Math.max(0.6, k - (fps < 28 ? 0.2 : 0.1));
+      rs.smooth = 0;
+      // went up and it was too much: wait longer before the next try
+      if (rs.lastUp && now - rs.lastUp < 12000) rs.wait = Math.min(40, rs.wait * 2);
+    } else if (fps >= 54 && k < 1) {
+      if (++rs.smooth >= rs.wait) {
+        k = Math.min(1, k + 0.1);
+        rs.smooth = 0;
+        rs.lastUp = now;
+      }
+    } else rs.smooth = 0;
+    if (Math.abs(k - rs.k) > 0.01) this.setRenderScale(k);
+  }
+
+  setRenderScale(k) {
+    this.renderScale.k = k;
+    if (this.postfx.settings.enabled) this.postfx.setScale(k);
+    else this.renderer.setPixelRatio((QUALITY_SETTINGS[this.qualityKey] || QUALITY_SETTINGS.low).pixelRatio * k);
+  }
+
   // Watches the frame rate for the whole drive: steps quality down when the device can't keep up,
   // and back up (never above what the player picked) once it has been smooth for a while.
   watchFrameRate(rawDt, now) {
@@ -1455,6 +1492,12 @@ class GameApp {
       return;
     }
     if (now < aq.t0) return;
+    // while the resolution still has room to give, or has not come back yet, quality stays put
+    const rs = this.renderScale;
+    if (rs.on && rs.k > 0.61 && rs.k < 0.99) {
+      aq.frames = aq.acc = aq.smooth = 0;
+      return;
+    }
     aq.frames++;
     aq.acc += rawDt;
     if (aq.acc < 5) return;
@@ -1464,6 +1507,7 @@ class GameApp {
     const order = ["low", "medium", "high"];
     const cur = order.indexOf(this.qualityKey);
     let next = null;
+    if (rs.on && rs.k > 0.99 && fps < 40) return; // the resolution goes first
     if ((this.qualityKey === "high" && fps < 32) || (this.qualityKey === "medium" && fps < 26)) {
       next = order[cur - 1];
       aq.smooth = 0;
@@ -1496,6 +1540,7 @@ class GameApp {
     // Up to 0.1 s per frame so a slow PC doesn't play in slow motion; physics runs in small steps
     const dt = Math.min(0.1, Math.max(0.001, rawDt));
     this.lastTime = now;
+    this.watchResolution(rawDt, now);
     this.watchFrameRate(rawDt, now);
 
     if (this.paused) {

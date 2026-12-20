@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { setAttached } from "./attach.js";
 import { GLTFLoader } from "../vendor/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "../vendor/jsm/libs/meshopt_decoder.module.js";
 
@@ -171,8 +172,6 @@ export async function loadTrees({ renderer, scene, trees, quality }) {
         c.group.add(inst);
       }
     }
-    c.group.visible = false;
-    root.add(c.group);
   }
 
   // Far impostors: one instanced mesh per type for the whole city
@@ -203,7 +202,7 @@ export async function loadTrees({ renderer, scene, trees, quality }) {
     const nearCells = new Set();
     for (const [k, c] of cells) {
       const near = nearRadius > 0 && Math.hypot(c.x - px, c.z - pz) < r;
-      c.group.visible = near;
+      setAttached(root, c.group, near);
       if (near) nearCells.add(k);
     }
     for (const inst of Object.values(farMeshes)) {
