@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#160f1c">
+  <!-- Multiplayer server, e.g. wss://juego.example.com . Empty: the option stays hidden -->
+  <meta name="servidor-multijugador" content="">
   <title>GTA: Salta Capital · Peugeot 207 Edition</title>
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
   <canvas id="world" aria-label="Mundo 3D de Salta Capital"></canvas>
@@ -39,6 +41,19 @@
             <button class="pill active" data-quality="high">Alta</button>
             <button class="pill" data-quality="medium">Media</button>
             <button class="pill" data-quality="low">Rápida</button>
+          </div>
+        </div>
+
+        <div id="online-row" class="option-row" hidden>
+          <span class="opt-label">JUGAR</span>
+          <div class="pill-group">
+            <button class="pill active" data-modo="solo">Solo</button>
+            <button class="pill" data-modo="multi">Con otros</button>
+          </div>
+          <div id="online-fields" class="online-fields" hidden>
+            <label>Tu nombre <input id="net-name" maxlength="16" autocomplete="nickname" placeholder="Salteño"></label>
+            <label>Sala <input id="net-room" maxlength="20" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="salta (abierta a todos)"></label>
+            <div class="swatches" id="net-colors" role="group" aria-label="Color de tu 207"></div>
           </div>
         </div>
 
@@ -92,6 +107,7 @@
       <div class="action-chips">
         <button id="btn-radio" class="chip-btn" title="Cambiar Radio (Q)">📻 <span id="radio-label">APAGADA</span></button>
         <button id="btn-mute" class="chip-btn" title="Silenciar Audio">🔊</button>
+        <button id="btn-online" class="chip-btn" title="Jugadores y chat (Enter)" hidden>👥 <span id="online-count">–</span></button>
         <button id="btn-missions" class="chip-btn accent" title="Misiones (M)">📋 <span class="chip-label">Misiones</span></button>
         <button id="btn-menu-toggle" class="chip-btn accent" title="Zonas y Opciones">☰ <span class="chip-label">Zonas</span></button>
       </div>
@@ -148,6 +164,22 @@
         </div>
       </div>
     </div>
+
+    <!-- Multiplayer: who is here, chat -->
+    <div id="online-panel" class="quick-drawer" hidden>
+      <div class="online-head">
+        <div class="drawer-title">JUGADORES</div>
+        <button id="online-close" aria-label="Cerrar">✕</button>
+      </div>
+      <div id="online-status" class="online-status" role="status"></div>
+      <ul id="online-list" class="online-list"></ul>
+      <button id="online-invite">🔗 Invitar a esta sala</button>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" maxlength="120" autocomplete="off" enterkeyhint="send" aria-label="Mensaje" placeholder="Escribí un mensaje">
+        <button>Enviar</button>
+      </form>
+    </div>
+    <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
 
     <!-- Dynamic Toast -->
     <div id="toast-banner" class="toast-banner"></div>
@@ -241,6 +273,6 @@
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
-  <script type="module" src="./js/main.js?v=11"></script>
+  <script type="module" src="./js/main.js?v=12"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@ export class Minimap {
     this.home = worldData.anchors.home;
   }
 
-  render(px, pz, pyaw, carX, carZ, inCar, trafficVehicles, guide = null, pins = []) {
+  render(px, pz, pyaw, carX, carZ, inCar, trafficVehicles, guide = null, pins = [], players = []) {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -118,6 +118,7 @@ export class Minimap {
 
     drawEdgePin(this.home.x, this.home.z, "H", "#39d98a", "#081410");
     for (const p of pins) drawEdgePin(p.x, p.z, p.label, p.bg, p.fg || "#1a1200");
+    for (const p of players) drawEdgePin(p.x, p.z, p.label, "#e6498b", "#ffffff");
 
     ctx.restore();
 

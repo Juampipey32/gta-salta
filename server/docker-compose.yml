@@ -1,0 +1,25 @@
+# DOMINIO=juego.midominio.com docker compose up -d --build
+services:
+  juego:
+    build: .
+    restart: unless-stopped
+    environment:
+      ORIGENES: https://juampipey32.github.io
+      LOCAL: "0"
+      PROXY: "1"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+
+  # Pide y renueva solo el certificado (https/wss)
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMINIO:?falta DOMINIO} --to juego:8211
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+    depends_on: [juego]
+
+volumes:
+  caddy:
