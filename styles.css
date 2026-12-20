@@ -492,6 +492,11 @@ html, body {
 }
 
 /* MOBILE MULTI-TOUCH */
+#hud {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 #touch-controls {
   position: fixed;
   inset: 0;
@@ -532,6 +537,8 @@ html, body {
   gap: 6px;
 }
 .t-mini {
+  min-width: 46px;
+  min-height: 44px;
   padding: 8px 10px;
   border-radius: 10px;
   background: rgba(14, 18, 30, 0.78);
@@ -543,54 +550,118 @@ html, body {
 
 .t-pedal-row {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: flex-end;
 }
 
+/* gas at the right edge, brake beside it, drift over the brake */
+.t-pedals {
+  display: grid;
+  grid-template-columns: 76px 86px;
+  grid-template-rows: 48px 78px;
+  gap: 8px;
+  pointer-events: auto;
+}
+.t-pedals .t-pedal {
+  width: auto;
+  height: auto;
+  pointer-events: none !important; /* the block itself listens */
+}
+.t-pedals .drift { grid-area: 1 / 1; }
+.t-pedals .brake { grid-area: 2 / 1; }
+.t-pedals .gas { grid-area: 1 / 2 / 3 / 3; }
+
 .t-pedal {
-  width: 64px;
-  height: 64px;
-  border-radius: 14px;
-  background: rgba(14, 18, 30, 0.78);
+  width: 76px;
+  height: 76px;
+  border-radius: 16px;
+  background: rgba(14, 18, 30, 0.6);
   border: 2px solid rgba(255, 255, 255, 0.24);
   color: #ffffff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
 }
-.t-pedal.gas {
-  width: 74px;
-  height: 82px;
+.t-pedal.gas,
+.t-pedal.enter {
   border-color: rgba(56, 217, 150, 0.65);
-  background: rgba(20, 72, 52, 0.72);
+  background: rgba(20, 72, 52, 0.66);
+}
+.t-pedal.enter {
+  width: 88px;
+  box-shadow: 0 0 18px rgba(56, 217, 150, 0.75);
 }
 .t-pedal.brake {
   border-color: rgba(255, 92, 108, 0.65);
 }
 .t-pedal.drift {
-  height: 54px;
   border-color: rgba(255, 190, 59, 0.65);
 }
-.t-pedal.highlight {
-  box-shadow: 0 0 18px rgba(56, 217, 150, 0.75);
+.t-steer.pressed,
+.t-pedal.pressed {
+  transform: scale(0.95);
+  background: rgba(255, 190, 59, 0.42);
 }
-.t-steer.pressed, .t-pedal.pressed {
-  transform: scale(0.94);
-  background: rgba(255, 190, 59, 0.38);
+
+/* The thumb areas are much bigger than what is drawn */
+.steer-zone,
+.joy-zone {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 46vw;
+  height: 52vh;
+  pointer-events: auto;
+  touch-action: none;
+}
+.steer-track {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: 160px;
+  height: 64px;
+  border-radius: 32px;
+  background: rgba(14, 18, 30, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+}
+.steer-track i {
+  font-style: normal;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.55);
+}
+.steer-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(255, 190, 59, 0.85);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.steer-zone.active .steer-track {
+  border-color: rgba(255, 190, 59, 0.8);
 }
 
 .foot-joy {
-  position: fixed;
+  position: absolute;
   bottom: max(18px, env(safe-area-inset-bottom));
   left: max(18px, env(safe-area-inset-left));
   width: 116px;
   height: 116px;
   border-radius: 50%;
-  background: rgba(14, 18, 30, 0.62);
+  background: rgba(14, 18, 30, 0.5);
   border: 2px solid rgba(255, 255, 255, 0.25);
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: auto;
+}
+.foot-joy.active {
+  border-color: rgba(255, 190, 59, 0.8);
+}
+.foot-joy.run {
+  border-color: var(--mint);
+  box-shadow: 0 0 18px rgba(56, 217, 150, 0.7);
 }
 .foot-joy-knob {
   width: 48px;
@@ -691,17 +762,11 @@ html, body {
     font-size: 12px;
   }
   .t-steer {
-    width: 58px;
-    height: 58px;
-    font-size: 20px;
+    width: 66px;
+    height: 66px;
   }
-  .t-pedal {
-    width: 56px;
-    height: 56px;
-  }
-  .t-pedal.gas {
-    width: 64px;
-    height: 70px;
+  .steer-track {
+    width: 150px;
   }
 }
 
@@ -850,7 +915,7 @@ html, body {
     gap: 5px;
   }
   .hud-prompt {
-    bottom: 210px;
+    bottom: 230px;
     font-size: 13px;
   }
   .modal-card h2 {
@@ -863,5 +928,104 @@ html, body {
     gap: 8px;
     max-height: 100%;
     overflow-y: auto;
+  }
+}
+
+/* PHONE HELD SIDEWAYS: everything over one line at the top, hands free below */
+@media (max-height: 480px) and (orientation: landscape) {
+  .radar-ring {
+    width: 92px;
+    height: 92px;
+  }
+  .street-badge {
+    max-width: 108px;
+    font-size: 10px;
+  }
+  .hud-mission-bar {
+    top: max(10px, env(safe-area-inset-top));
+    left: calc(max(12px, env(safe-area-inset-left)) + 118px);
+    transform: none;
+    min-width: 0;
+    max-width: min(380px, calc(100vw - 350px));
+    padding: 6px 12px;
+    text-align: left;
+  }
+  .mission-top {
+    justify-content: flex-start;
+  }
+  .mission-obj {
+    font-size: 12px;
+  }
+  #radio-label,
+  .chip-label {
+    display: none;
+  }
+  .hud-top-right {
+    gap: 5px;
+  }
+  .hud-money {
+    font-size: 17px;
+  }
+  .car-cluster {
+    padding: 5px 10px;
+  }
+  .speed-box span {
+    font-size: 24px;
+  }
+  .steer-zone,
+  .joy-zone {
+    height: 62vh;
+  }
+  .hud-prompt {
+    bottom: 14px;
+    max-width: calc(100vw - 420px);
+    font-size: 13px;
+  }
+  .toast-banner {
+    top: 76px;
+    bottom: auto;
+    max-width: calc(100vw - 350px);
+    font-size: 12px;
+  }
+  .quick-drawer {
+    top: 56px;
+    max-height: calc(100vh - 66px);
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+}
+
+/* Cover on a phone held sideways: it has to fit, and scroll if it still does not */
+@media (max-height: 480px) and (orientation: landscape) {
+  .title-layout {
+    max-height: 100%;
+    overflow-y: auto;
+    touch-action: pan-y;
+    padding: 12px max(20px, env(safe-area-inset-left));
+  }
+  .title-card {
+    gap: 8px;
+    max-width: 560px;
+  }
+  .title-card .eyebrow {
+    display: none;
+  }
+  .title-card h1 {
+    font-size: 38px;
+  }
+  .title-card h1 span {
+    display: inline;
+    margin-left: 0.25em;
+  }
+  .subtitle {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .option-row {
+    gap: 4px;
+  }
+  .title-card .cta-btn {
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
 }

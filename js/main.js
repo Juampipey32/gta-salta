@@ -3,6 +3,7 @@ import { loadSaltaTextures, createEnvMap, loadHdriEnvironment } from "./textures
 import { PostFX } from "./postfx.js";
 import { createSkySystem } from "./sky.js";
 import { createPeugeot207 } from "./peugeot207.js";
+import { TouchControls } from "./touch.js";
 import { loadMonuments } from "./monuments.js";
 import { createPlayerCharacter } from "./character.js";
 import { buildSaltaWorld } from "./world.js";
@@ -128,17 +129,8 @@ class GameApp {
     this.touchEnabled = isTouchDevice();
 
     this.keys = new Set();
-    this.touchState = {
-      steerLeft: false,
-      steerRight: false,
-      throttle: false,
-      brake: false,
-      handbrake: false,
-      sprint: false,
-      jump: false,
-      joyX: 0,
-      joyY: 0,
-    };
+    this.touch = new TouchControls(() => this.audio?.init());
+    this.touchState = this.touch.state;
 
     this.started = false;
     this.inCar = false;
@@ -495,6 +487,7 @@ class GameApp {
   }
 
   syncTouchVisibility() {
+    this.touch.reset();
     $("touch-controls").hidden = !this.touchEnabled;
     $("touch-drive").hidden = !this.inCar;
     $("touch-foot").hidden = this.inCar;
@@ -650,6 +643,7 @@ class GameApp {
   setPaused(on) {
     this.paused = on;
     this.keys.clear();
+    this.touch.reset();
     if (on) {
       if (document.pointerLockElement) document.exitPointerLock();
       this.audio.updateVehicle(false, 0, 0, 0);
@@ -1020,6 +1014,7 @@ class GameApp {
     this.canvas.addEventListener("pointerdown", (e) => {
       if (!this.started) return;
       this.audio.init();
+      if (dragging && e.pointerType === "touch") return; // the first finger keeps the camera
       if (e.pointerType === "mouse" && !locked() && this.canvas.requestPointerLock) {
         try {
           const p = this.canvas.requestPointerLock({ unadjustedMovement: true });
@@ -1043,7 +1038,9 @@ class GameApp {
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      look(dx, dy);
+      // a thumb has less room than a mouse
+      const k = e.pointerType === "touch" ? 2 : 1;
+      look(dx * k, dy * k);
     });
     const endDrag = (e) => {
       if (e.pointerId === dragPid) dragging = false;
@@ -1104,6 +1101,28 @@ class GameApp {
       this.touchEnabled = !this.touchEnabled;
       this.syncTouchVisibility();
     });
+    const steerBtn = $("btn-steer-mode");
+    const steerLabel = () => (steerBtn.textContent = `Dirección: ${this.touch.steerMode}`);
+    steerLabel();
+    steerBtn.addEventListener("click", () => {
+      this.touch.setSteerMode(this.touch.steerMode === "deslizar" ? "flechas" : "deslizar");
+      steerLabel();
+    });
+    // iPhone has no full screen for pages: there the button stays hidden
+    const full = $("btn-fullscreen");
+    full.hidden = !document.fullscreenEnabled;
+    full.addEventListener("click", async () => {
+      $("quick-drawer").hidden = true;
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else {
+          await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+          if (this.touchEnabled) await screen.orientation?.lock?.("landscape");
+        }
+      } catch {
+        /* not every phone lets a page turn the screen */
+      }
+    });
     $("btn-restart").addEventListener("click", () => {
       $("quick-drawer").hidden = true;
       const def = this.missions.active?.def;
@@ -1124,38 +1143,7 @@ class GameApp {
       this.retryMission(this.resultDef);
     });
 
-    // Multi-touch buttons
-    const bindHoldBtn = (id, prop) => {
-      const el = $(id);
-      const activePids = new Set();
-      el.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.audio.init();
-        activePids.add(e.pointerId);
-        el.setPointerCapture(e.pointerId);
-        el.classList.add("pressed");
-        this.touchState[prop] = true;
-      });
-      const release = (e) => {
-        activePids.delete(e.pointerId);
-        if (activePids.size === 0) {
-          el.classList.remove("pressed");
-          this.touchState[prop] = false;
-        }
-      };
-      el.addEventListener("pointerup", release);
-      el.addEventListener("pointercancel", release);
-    };
-
-    bindHoldBtn("t-left", "steerLeft");
-    bindHoldBtn("t-right", "steerRight");
-    bindHoldBtn("t-gas", "throttle");
-    bindHoldBtn("t-brake", "brake");
-    bindHoldBtn("t-drift", "handbrake");
-    bindHoldBtn("t-sprint", "sprint");
-    bindHoldBtn("t-jump", "jump");
-
+    // Touch buttons (wheel, pedals and joystick live in touch.js)
     $("t-exit").addEventListener("click", () => this.toggleVehicle());
     $("t-enter").addEventListener("click", () => this.toggleVehicle());
     $("t-cam").addEventListener("click", () => {
@@ -1163,47 +1151,6 @@ class GameApp {
     });
     $("t-horn").addEventListener("click", () => this.audio.playHorn());
     $("t-lights").addEventListener("click", () => this.peugeot.setLights(!this.peugeot.getLights()));
-
-    // Virtual joystick for on-foot touch
-    const joyBase = $("foot-joy");
-    const joyKnob = $("foot-joy-knob");
-    let joyPid = null;
-    const updateJoy = (clientX, clientY) => {
-      const rect = joyBase.getBoundingClientRect();
-      const cx = rect.left + rect.width * 0.5;
-      const cy = rect.top + rect.height * 0.5;
-      const maxR = rect.width * 0.36;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
-      const len = Math.hypot(dx, dy);
-      if (len > maxR) {
-        dx = (dx / len) * maxR;
-        dy = (dy / len) * maxR;
-      }
-      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-      this.touchState.joyX = dx / maxR;
-      this.touchState.joyY = dy / maxR;
-    };
-    joyBase.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      joyPid = e.pointerId;
-      joyBase.setPointerCapture(e.pointerId);
-      updateJoy(e.clientX, e.clientY);
-    });
-    joyBase.addEventListener("pointermove", (e) => {
-      if (e.pointerId === joyPid) updateJoy(e.clientX, e.clientY);
-    });
-    const resetJoy = (e) => {
-      if (e.pointerId === joyPid) {
-        joyPid = null;
-        joyKnob.style.transform = "translate(0px, 0px)";
-        this.touchState.joyX = 0;
-        this.touchState.joyY = 0;
-      }
-    };
-    joyBase.addEventListener("pointerup", resetJoy);
-    joyBase.addEventListener("pointercancel", resetJoy);
   }
 
   spawnSmoke(x, y, z) {
@@ -1310,8 +1257,8 @@ class GameApp {
     this.character.group.rotation.y = this.player.yaw;
     this.character.update(dt, this.player.speed, this.player.grounded, running);
 
-    // Highlight touch Enter button when close to car
-    $("t-enter").classList.toggle("highlight", distCar <= 5.8);
+    // The touch button to get in only shows next to the car
+    $("t-enter").hidden = distCar > 5.8;
   }
 
   stepVehicle(dt) {
@@ -1321,8 +1268,8 @@ class GameApp {
       brake:
         this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.touchState.brake ? 1 : 0,
       steer:
-        (this.keys.has("KeyA") || this.keys.has("ArrowLeft") || this.touchState.steerLeft ? 1 : 0) -
-        (this.keys.has("KeyD") || this.keys.has("ArrowRight") || this.touchState.steerRight ? 1 : 0),
+        (this.keys.has("KeyA") || this.keys.has("ArrowLeft") ? 1 : 0) -
+          (this.keys.has("KeyD") || this.keys.has("ArrowRight") ? 1 : 0) || this.touchState.steer,
       handbrake: this.keys.has("Space") || this.touchState.handbrake,
     };
 
@@ -1330,6 +1277,7 @@ class GameApp {
     if (res.impact > 4.5) {
       this.shake = Math.min(0.6, res.impact * 0.03);
       this.audio.playCrash(Math.min(1, res.impact / 20));
+      if (this.touchEnabled) navigator.vibrate?.(Math.min(90, 20 + res.impact * 4));
     }
 
     this.peugeot.setBraking(res.braking);
