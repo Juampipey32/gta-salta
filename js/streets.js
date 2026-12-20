@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { setAttached } from "./attach.js";
 
 // Street detail built on top of the road ribbons: sidewalks with curbs, clean asphalt
 // patches over intersections, zebra crossings, street lamps on every street and the
@@ -545,7 +546,7 @@ export function buildStreets({ scene, roads, getHeightAt, asphaltMap, routeLamps
   const poolMeshes = pools.build(scene, poolMat, { receive: false, renderOrder: 2 });
   for (const m of poolMeshes) {
     m.userData.noAO = true;
-    m.visible = false;
+    scene.remove(m);
   }
 
   const detailMeshes = [...swMeshes, ...curbMeshes, ...zebraMeshes, ...lampMeshes];
@@ -555,9 +556,9 @@ export function buildStreets({ scene, roads, getHeightAt, asphaltMap, routeLamps
   const within = (m, extra = 0) =>
     Math.hypot(m.userData.cx - lastX, m.userData.cz - lastZ) - m.userData.cr < detailDist + extra;
   const applyVisibility = () => {
-    for (const m of detailMeshes) m.visible = within(m);
-    for (const m of patchMeshes) m.visible = within(m, 300);
-    for (const m of poolMeshes) m.visible = night && within(m, -detailDist * 0.4);
+    for (const m of detailMeshes) setAttached(scene, m, within(m));
+    for (const m of patchMeshes) setAttached(scene, m, within(m, 300));
+    for (const m of poolMeshes) setAttached(scene, m, night && within(m, -detailDist * 0.4));
   };
 
   // Height you stand at: the sidewalk is a curb's height above the street.

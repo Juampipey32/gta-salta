@@ -1,62 +1,64 @@
 import * as THREE from "../vendor/three.module.min.js";
-import { EffectComposer } from "../vendor/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "../vendor/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "../vendor/jsm/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "../vendor/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "../vendor/jsm/postprocessing/OutputPass.js";
-import { ShaderPass } from "../vendor/jsm/postprocessing/ShaderPass.js";
+import { FullScreenQuad } from "../vendor/jsm/postprocessing/Pass.js";
 
-// Final colour grade, applied after tone mapping (display space):
-// contrast, saturation, warm/cool split toning and a soft vignette.
-const GradeShader = {
-  name: "SaltaGradeShader",
-  uniforms: {
-    tDiffuse: { value: null },
-    uContrast: { value: 1.06 },
-    uSaturation: { value: 1.0 },
-    uShadowTint: { value: new THREE.Vector3(0.0, 0.0, 0.0) },
-    uHighlightTint: { value: new THREE.Vector3(0.0, 0.0, 0.0) },
-    uVignette: { value: 0.28 },
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uContrast;
-    uniform float uSaturation;
-    uniform vec3 uShadowTint;
-    uniform vec3 uHighlightTint;
-    uniform float uVignette;
-    varying vec2 vUv;
+// The last step does everything in one go: adds the bloom, tone maps (that part comes from
+// three's OutputPass) and grades in display space: contrast, saturation, warm/cool split
+// toning and a soft vignette.
+const GRADE_UNIFORMS = () => ({
+  tBloom: { value: null },
+  uBloom: { value: 0 },
+  uContrast: { value: 1.06 },
+  uSaturation: { value: 1.0 },
+  uShadowTint: { value: new THREE.Vector3() },
+  uHighlightTint: { value: new THREE.Vector3() },
+  uVignette: { value: 0.28 },
+});
 
-    void main() {
-      vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 c = tex.rgb;
-      float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+const GRADE_PARS = /* glsl */ `
+  uniform sampler2D tBloom;
+  uniform float uBloom;
+  uniform float uContrast;
+  uniform float uSaturation;
+  uniform vec3 uShadowTint;
+  uniform vec3 uHighlightTint;
+  uniform float uVignette;
 
-      // Split toning: tint shadows and highlights separately
-      c += uShadowTint * (1.0 - smoothstep(0.0, 0.5, luma));
-      c += uHighlightTint * smoothstep(0.45, 1.0, luma);
+  vec3 saltaGrade(vec3 c, vec2 p) {
+    c = clamp(c, 0.0, 1.0);
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
 
-      // Saturation and S-curve contrast around mid grey
-      luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(luma), c, uSaturation);
-      c = (c - 0.5) * uContrast + 0.5;
+    // Split toning: tint shadows and highlights separately
+    c += uShadowTint * (1.0 - smoothstep(0.0, 0.5, luma));
+    c += uHighlightTint * smoothstep(0.45, 1.0, luma);
 
-      // Soft vignette
-      vec2 d = vUv - 0.5;
-      float v = 1.0 - uVignette * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
-      c *= v;
+    // Saturation and S-curve contrast around mid grey
+    luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(luma), c, uSaturation);
+    c = (c - 0.5) * uContrast + 0.5;
 
-      gl_FragColor = vec4(clamp(c, 0.0, 1.0), tex.a);
-    }
-  `,
-};
+    // Soft vignette
+    vec2 d = p - 0.5;
+    c *= 1.0 - uVignette * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+    return clamp(c, 0.0, 1.0);
+  }
+`;
+
+function createFinalPass() {
+  const pass = new OutputPass();
+  const read = "gl_FragColor = texture2D( tDiffuse, vUv );";
+  const src = pass.material.fragmentShader;
+  const end = src.lastIndexOf("}");
+  if (!src.includes(read)) throw new Error("OutputShader cambió");
+  Object.assign(pass.uniforms, GRADE_UNIFORMS());
+  pass.material.fragmentShader = (src.slice(0, end) + "gl_FragColor = vec4( saltaGrade( gl_FragColor.rgb, vUv ), 1.0 );\n}")
+    .replace("void main() {", GRADE_PARS + "\nvoid main() {")
+    .replace(read, read + "\ngl_FragColor.rgb += texture2D( tBloom, vUv ).rgb * uBloom;");
+  pass.renderToScreen = true;
+  return pass;
+}
 
 // Per time-of-day look. Bloom threshold is in linear HDR units (before tone mapping),
 // so only the sun, headlights, street lamps and lit windows glow.
@@ -98,7 +100,8 @@ export class PostFX {
     this.scene = scene;
     this.camera = camera;
     this.settings = POSTFX_QUALITY.high;
-    this.composer = null;
+    this.scale = 1; // inner resolution, see setScale
+    this.target = null;
     this.gradeKey = "sunset";
   }
 
@@ -110,16 +113,8 @@ export class PostFX {
 
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const pr = this.renderer.getPixelRatio();
-    const target = new THREE.WebGLRenderTarget(w * pr, h * pr, {
-      type: THREE.HalfFloatType,
-      samples: s.msaa,
-    });
-    const composer = new EffectComposer(this.renderer, target);
-    composer.setPixelRatio(pr);
-    composer.setSize(w, h);
-
-    composer.addPass(new RenderPass(this.scene, this.camera));
+    // Only the scene itself is drawn with MSAA; every later step works on the resolved picture
+    this.target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: s.msaa });
 
     if (s.ao) {
       const ao = new GTAOPass(this.scene, this.camera, w, h);
@@ -142,28 +137,36 @@ export class PostFX {
       ao._overrideVisibility = () => {
         baseHide();
         this.scene.traverse((o) => {
-          if (o.userData.noAO && o.visible) {
+          // light glows and other see-through cards are not solid either
+          const m = o.material;
+          if (o.visible && (o.userData.noAO || (m && !Array.isArray(m) && m.transparent && !m.depthWrite))) {
             o.visible = false;
             ao._visibilityCache.push(o);
           }
         });
       };
-      composer.addPass(ao);
       this.aoPass = ao;
+      this.aoTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
     }
 
     if (s.bloom) {
-      const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.55, 1.1);
-      composer.addPass(bloom);
-      this.bloomPass = bloom;
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.55, 1.1);
+      // bloom is all blur: it reads a half-size copy of the picture
+      this.small = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+      this.copyQuad = new FullScreenQuad(
+        new THREE.ShaderMaterial({
+          uniforms: { t: { value: null } },
+          vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+          fragmentShader: "uniform sampler2D t; varying vec2 vUv; void main() { gl_FragColor = texture2D(t, vUv); }",
+          depthTest: false,
+          depthWrite: false,
+          toneMapped: false,
+        })
+      );
     }
 
-    composer.addPass(new OutputPass());
-
-    this.gradePass = new ShaderPass(GradeShader);
-    composer.addPass(this.gradePass);
-
-    this.composer = composer;
+    this.gradePass = createFinalPass();
+    this.setSize(w, h);
     this.applyGrade(this.gradeKey);
   }
 
@@ -186,24 +189,62 @@ export class PostFX {
   }
 
   setSize(w, h) {
-    if (!this.composer) return;
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer.setSize(w, h);
+    if (!this.target) return;
+    const k = this.renderer.getPixelRatio() * this.scale;
+    const W = Math.max(2, Math.round(w * k));
+    const H = Math.max(2, Math.round(h * k));
+    this.target.setSize(W, H);
+    if (this.aoPass) {
+      this.aoTarget.setSize(W, H);
+      // soft shading: half size is enough
+      this.aoPass.setSize(Math.round(W / 2), Math.round(H / 2));
+    }
+    if (this.bloomPass) {
+      this.small.setSize(W >> 1, H >> 1);
+      this.bloomPass.setSize(W >> 1, H >> 1);
+    }
+  }
+
+  // Draws the 3D picture smaller and stretches it to the screen; HUD and text stay sharp.
+  setScale(k) {
+    this.scale = k;
+    this.setSize(window.innerWidth, window.innerHeight);
   }
 
   render(dt) {
-    if (this.composer) this.composer.render(dt);
-    else this.renderer.render(this.scene, this.camera);
+    const r = this.renderer;
+    if (!this.target) {
+      r.render(this.scene, this.camera);
+      return;
+    }
+    r.setRenderTarget(this.target);
+    r.render(this.scene, this.camera);
+    let picture = this.target;
+
+    const autoClear = r.autoClear;
+    r.autoClear = false;
+    if (this.aoPass) {
+      this.aoPass.render(r, this.aoTarget, picture, dt, false);
+      picture = this.aoTarget;
+    }
+    if (this.bloomPass) {
+      this.copyQuad.material.uniforms.t.value = picture.texture;
+      r.setRenderTarget(this.small);
+      this.copyQuad.render(r);
+      this.bloomPass.render(r, null, this.small, dt, false);
+      // the blurred glow on its own, before the pass adds it to the small copy
+      this.gradePass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
+    }
+    this.gradePass.uniforms.uBloom.value = this.bloomPass ? 1 : 0;
+    this.gradePass.render(r, null, picture);
+    r.autoClear = autoClear;
   }
 
   dispose() {
-    if (this.composer) {
-      for (const p of this.composer.passes) p.dispose?.();
-      this.composer.dispose();
-    }
-    this.composer = null;
-    this.aoPass = null;
-    this.bloomPass = null;
-    this.gradePass = null;
+    for (const p of [this.aoPass, this.bloomPass, this.gradePass, this.target, this.aoTarget, this.small]) p?.dispose?.();
+    this.copyQuad?.material.dispose();
+    this.copyQuad?.dispose();
+    this.target = this.aoTarget = this.small = this.copyQuad = null;
+    this.aoPass = this.bloomPass = this.gradePass = null;
   }
 }
