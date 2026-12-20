@@ -600,8 +600,8 @@ html, body {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
-/* MISSION COMPLETE MODAL */
-#mission-modal {
+/* MISSION RESULT, MISSIONS LIST AND WORKSHOP */
+.modal-back {
   position: fixed;
   inset: 0;
   z-index: 35;
@@ -669,7 +669,7 @@ html, body {
     font-size: 10px;
   }
   .hud-mission-bar {
-    top: calc(max(12px, env(safe-area-inset-top)) + 124px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 142px);
     bottom: auto;
     min-width: 200px;
     max-width: 90vw;
@@ -686,7 +686,7 @@ html, body {
     font-size: 24px;
   }
   .toast-banner {
-    top: calc(max(12px, env(safe-area-inset-top)) + 178px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 204px);
     bottom: auto;
     font-size: 12px;
   }
@@ -713,4 +713,155 @@ html, body {
 }
 .credits-note a {
   color: inherit;
+}
+
+/* MONEY, PROMPT AND PANELS */
+.hud-money {
+  padding: 4px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  letter-spacing: 0.03em;
+  color: var(--mint);
+}
+.hud-prompt {
+  position: fixed;
+  bottom: 132px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 20px;
+  max-width: 92vw;
+  background: rgba(10, 14, 24, 0.94);
+  border: 2px solid var(--amber);
+  border-radius: 12px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 22;
+}
+.hud-prompt b {
+  color: var(--amber);
+}
+.mission-timer.low {
+  color: #ff6b78;
+}
+.save-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--mint);
+}
+.res-pay {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+.res-pay div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.res-pay .total {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--mint);
+}
+.panel-card {
+  width: min(620px, 100%);
+  max-height: 100%;
+  text-align: left;
+  padding: 20px;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.panel-head h2 {
+  flex: 1;
+  font-size: 30px;
+}
+.panel-head b {
+  color: var(--mint);
+  font-size: 18px;
+  white-space: nowrap;
+}
+.panel-list {
+  overflow-y: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.panel-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.panel-item.locked {
+  opacity: 0.5;
+}
+.panel-item div {
+  flex: 1;
+  min-width: 0;
+}
+.panel-item h3 {
+  font-size: 15px;
+}
+.panel-item p {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.panel-item small {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+}
+.panel-item .pill {
+  flex: none;
+}
+.panel-item .pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (max-width: 720px) {
+  .hud-money {
+    font-size: 17px;
+  }
+  #radio-label {
+    display: none;
+  }
+  .hud-top-right {
+    gap: 5px;
+  }
+  .hud-prompt {
+    bottom: 210px;
+    font-size: 13px;
+  }
+  .modal-card h2 {
+    font-size: 32px;
+  }
+}
+@media (max-height: 480px) {
+  .modal-card {
+    padding: 14px;
+    gap: 8px;
+    max-height: 100%;
+    overflow-y: auto;
+  }
 }

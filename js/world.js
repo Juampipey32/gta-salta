@@ -1106,7 +1106,6 @@ export function buildSaltaWorld(scene, worldData, textures) {
   });
   const cedarMat = new THREE.MeshStandardMaterial({ color: 0x5c361e, roughness: 0.65 });
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x181c22, metalness: 0.7, roughness: 0.4 });
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x7b746a, roughness: 0.88 });
 
   // Main house wing + second-floor volume
   const mainWing = new THREE.Mesh(new THREE.BoxGeometry(9.5, 4.5, 11.2), chaletPbrMat);
@@ -1145,19 +1144,12 @@ export function buildSaltaWorld(scene, worldData, textures) {
     chaletGroup.add(beam);
   }
 
-  // Front lawn + stone pillars + wrought-iron fence with open gate
+  // Front lawn, open to the street
   const lawn = new THREE.Mesh(
     new THREE.BoxGeometry(16, 0.1, 18),
     new THREE.MeshStandardMaterial({ color: 0x3f7539, roughness: 0.92 })
   );
   lawn.position.set(-0.5, 0.02, 0.5);
-  for (const pz of [-8.0, -3.5, 1.2, 8.8]) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.1, 0.6), stoneMat);
-    pillar.position.set(-7.6, 1.05, pz);
-    chaletGroup.add(pillar);
-  }
-  const fenceLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.5, 9.2), ironMat);
-  fenceLeft.position.set(-7.6, 1.1, -3.4);
 
   // Warm porch & driveway lights + LOS AZAHARES 69 street plaque
   const porchLight = new THREE.PointLight(0xffcb78, 22, 26);
@@ -1192,7 +1184,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
 
   chaletGroup.add(
     lawn, driveway, mainWing, upperWing, roofMain, roofUpper,
-    fenceLeft, porchLight, signPostHome, signBoardHome,
+    porchLight, signPostHome, signBoardHome,
     homeTreeTrunk, homeTreeCrown, petals
   );
   scene.add(chaletGroup);
@@ -1514,30 +1506,10 @@ export function buildSaltaWorld(scene, worldData, textures) {
     radius: 23,
   });
 
-  // Mission 1 target marker cylinder right in front of Cosalta gate on Los Lanceros
+  // Mission 1 target, right in front of Cosalta gate on Los Lanceros
   const targetX = cosStreet.x;
   const targetZ = cosStreet.z;
   const targetY = getHeightAt(targetX, targetZ);
-
-  const missionMarker = new THREE.Group();
-  missionMarker.position.set(targetX, targetY, targetZ);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xffc83d,
-    transparent: true,
-    opacity: 0.45,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const beaconCylinder = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 22, 28, 1, true), ringMat);
-  beaconCylinder.position.y = 11;
-  const beaconDisk = new THREE.Mesh(
-    new THREE.RingGeometry(3.9, 5.3, 32),
-    new THREE.MeshBasicMaterial({ color: 0xffd24d, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
-  );
-  beaconDisk.rotation.x = -Math.PI / 2;
-  beaconDisk.position.y = 0.16;
-  missionMarker.add(beaconCylinder, beaconDisk);
-  scene.add(missionMarker);
 
   // --- 7. Multi-Cluster Lapachos, Jacarandás & Salta Palm Trees (InstancedMesh) ---
   const treePositions = [];
@@ -1718,58 +1690,6 @@ export function buildSaltaWorld(scene, worldData, textures) {
   // Traffic lights now live in roadgraph.js (every signalled junction, synced with the cars)
   const trafficLights = [];
 
-  // Route Guide Chevrons (subtle glowing GPS arrows along route)
-  const routeMarkers = [];
-  let accumGuide = 0;
-  for (let i = 0; i < routePts.length - 1; i++) {
-    const [ax, az] = routePts[i];
-    const [bx, bz] = routePts[i + 1];
-    const d = Math.hypot(bx - ax, bz - az);
-    accumGuide += d;
-    if (accumGuide >= 95 && d > 1) {
-      accumGuide = 0;
-      routeMarkers.push({
-        x: ax,
-        y: getHeightAt(ax, az) + 0.14,
-        z: az,
-        yaw: Math.atan2(-(bx - ax), -(bz - az)),
-      });
-    }
-  }
-  if (routeMarkers.length > 0) {
-    const chevShape = new THREE.Shape();
-    chevShape.moveTo(0, 1.4);
-    chevShape.lineTo(1.2, -0.6);
-    chevShape.lineTo(0.65, -0.6);
-    chevShape.lineTo(0, 0.5);
-    chevShape.lineTo(-0.65, -0.6);
-    chevShape.lineTo(-1.2, -0.6);
-    chevShape.closePath();
-
-    const chevGeo = new THREE.ShapeGeometry(chevShape);
-    chevGeo.rotateX(-Math.PI / 2);
-    const chevInst = new THREE.InstancedMesh(
-      chevGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xa864ff,
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-      routeMarkers.length
-    );
-    routeMarkers.forEach((m, idx) => {
-      dummy.position.set(m.x, m.y, m.z);
-      dummy.rotation.set(0, m.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      chevInst.setMatrixAt(idx, dummy.matrix);
-    });
-    chevInst.instanceMatrix.needsUpdate = true;
-    scene.add(chevInst);
-  }
-
   // --- 9. Circle vs Building OBB Collision Resolver ---
   const resolveBuildingCollision = (x, z, radius) => {
     let rx = x;
@@ -1836,10 +1756,11 @@ export function buildSaltaWorld(scene, worldData, textures) {
     z: homeInfo.z + homePerpZ * 2.8,
     yaw: startYaw,
   };
+  // On the sidewalk a few steps behind the car, looking along the street (clear of the house gate)
   const spawnPlayerPos = {
-    x: homeInfo.x + homePerpX * 6.0,
-    z: homeInfo.z + homePerpZ * 6.0,
-    yaw: Math.atan2(-(spawnCarPos.x - (homeInfo.x + homePerpX * 6.0)), -(spawnCarPos.z - (homeInfo.z + homePerpZ * 6.0))),
+    x: homeInfo.x + homePerpX * 4.6 + Math.sin(startYaw) * 3.4,
+    z: homeInfo.z + homePerpZ * 4.6 + Math.cos(startYaw) * 3.4,
+    yaw: startYaw,
   };
 
   let barrierOpen = 0;
@@ -1903,11 +1824,6 @@ export function buildSaltaWorld(scene, worldData, textures) {
       streets.updateVisibility(px, pz);
       facadeDetails.updateVisibility(px, pz);
       tresCerritos?.update(timeSec, px, pz);
-      // Mission beacon pulse
-      const pulse = 1 + Math.sin(timeSec * 3.5) * 0.07;
-      missionMarker.scale.set(pulse, 1, pulse);
-      ringMat.opacity = 0.34 + Math.sin(timeSec * 4.2) * 0.14;
-
       // Aviation strobe on Cerro San Bernardo antenna
       aviationBeacon.visible = Math.sin(timeSec * 4.5) > 0.15;
 

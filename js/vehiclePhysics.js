@@ -13,6 +13,7 @@ export class VehiclePhysics {
     this.health = 100;
     this.maxSpeedReached = 0;
     this.skidIntensity = 0;
+    this.tune = { power: 1, top: 1, grip: 1, brake: 1 }; // workshop upgrades
     this.getHeightAt = getHeightAt;
     this.resolveBuildingCollision = resolveBuildingCollision;
     this.y = getHeightAt(x, z);
@@ -47,18 +48,18 @@ export class VehiclePhysics {
     const slope = Math.max(-0.35, Math.min(0.35, (hFront - hBack) / 2.8));
 
     // Engine & braking forces (Peugeot 207 Compact 1.6 responsive urban tuning)
-    const maxFwd = 39.0; // ~140 km/h
+    const maxFwd = 39.0 * this.tune.top; // ~140 km/h
     const maxRev = 13.5; // ~48 km/h
     let longAccel = 0;
 
     if (input.throttle > 0.05) {
       const topFalloff = Math.max(0.15, 1 - Math.max(0, vForward) / maxFwd);
-      longAccel += 15.8 * input.throttle * topFalloff;
+      longAccel += 15.8 * this.tune.power * input.throttle * topFalloff;
     }
 
     if (input.brake > 0.05) {
       if (vForward > 1.2) {
-        longAccel -= 26.0 * input.brake; // strong braking
+        longAccel -= 26.0 * this.tune.brake * input.brake; // strong braking
       } else {
         const revFalloff = Math.max(0.15, 1 - Math.max(0, -vForward) / maxRev);
         longAccel -= 10.5 * input.brake * revFalloff; // reverse
@@ -74,6 +75,11 @@ export class VehiclePhysics {
     vForward += longAccel * dt;
     vForward *= Math.exp(-(input.throttle > 0.05 || input.brake > 0.05 ? 0.16 : 0.85) * dt);
 
+    // Handbrake on and nearly stopped: it stays put, also on a slope
+    if (input.handbrake && input.throttle < 0.05 && Math.abs(vForward) < 0.9) {
+      vForward = 0;
+    }
+
     if (Math.abs(vForward) < 0.08 && input.throttle < 0.05 && input.brake < 0.05) {
       vForward = 0;
     }
@@ -88,7 +94,7 @@ export class VehiclePhysics {
     this.yaw += yawRate * dt;
 
     // Lateral tire grip (lower grip on handbrake for satisfying GTA drift)
-    const latGrip = input.handbrake ? 2.4 : 9.2;
+    const latGrip = input.handbrake ? 2.4 : 9.2 * this.tune.grip;
     vLateral *= Math.exp(-latGrip * dt);
 
     // Recompute world velocity from new orientation
