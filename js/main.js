@@ -7,6 +7,7 @@ import { TouchControls } from "./touch.js";
 import { loadMonuments } from "./monuments.js";
 import { createPlayerCharacter } from "./character.js";
 import { buildSaltaWorld } from "./world.js";
+import { decodeBuildings } from "./cityBuildings.js";
 import { loadTrees } from "./trees.js";
 import { VehiclePhysics } from "./vehiclePhysics.js";
 import { TrafficManager } from "./traffic.js";
@@ -208,11 +209,17 @@ class GameApp {
     $("loading-text").textContent = "Cargando mapa real de Salta Capital (OSRM + OSM)...";
 
     try {
+      // Google's buildings are optional: without them the streets get invented row houses
+      const cityLoad = fetch("./data/edificios_google.bin")
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(decodeBuildings)
+        .catch((e) => (console.warn("edificios de Google no cargaron", e), null));
       const resp = await fetch("./data/salta_world.json");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       this.worldData = await resp.json();
+      this.cityData = await cityLoad;
 
-      $("loading-text").textContent = "Construyendo 7.986 edificios y el Peugeot 207...";
+      $("loading-text").textContent = "Construyendo más de 90.000 edificios y el Peugeot 207...";
       await new Promise((r) => setTimeout(r, 40));
 
       this.initThree();
@@ -275,7 +282,8 @@ class GameApp {
     this.textures = loadSaltaTextures(maxAniso);
 
     // World
-    this.world = buildSaltaWorld(this.scene, this.worldData, this.textures);
+    this.world = buildSaltaWorld(this.scene, this.worldData, this.textures, this.cityData);
+    this.cityData = null;
 
     // Hero Car: Sculpted Black Peugeot 207 Compact
     this.peugeot = createPeugeot207(this.textures.plate);

@@ -1,6 +1,7 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { buildStreets } from "./streets.js";
 import { buildFacadeDetails } from "./facades.js";
+import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 
 function mergeGeometries(geos) {
@@ -218,7 +219,7 @@ function createFlagTexture(kind) {
   return tex;
 }
 
-export function buildSaltaWorld(scene, worldData, textures) {
+export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
   const elev = worldData.elevation;
   const anchors = worldData.anchors;
   const routePts = worldData.route.pts;
@@ -664,6 +665,18 @@ export function buildSaltaWorld(scene, worldData, textures) {
     }
   };
 
+  // The Google buildings join a cell of the collision grid the first time somebody gets near it
+  let city = null;
+  const cityCellsDone = new Set();
+  const buildingsInCell = (key) => {
+    if (city && !cityCellsDone.has(key)) {
+      cityCellsDone.add(key);
+      const extra = city.collidersIn(key);
+      if (extra.length) buildingGrid.set(key, (buildingGrid.get(key) || []).concat(extra));
+    }
+    return buildingGrid.get(key);
+  };
+
   // Per-building paint colour and window seed, so neighbours don't look copy-pasted
   const STYLE_TINTS = {
     colonial: [[1, 1, 1], [1.0, 0.93, 0.8], [1.02, 0.86, 0.66], [1.0, 0.9, 0.84], [0.94, 0.96, 1.0], [0.96, 0.96, 0.9], [0.92, 0.98, 0.86]],
@@ -710,7 +723,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     const gz = Math.floor(z / BLD_CELL);
     for (let ox = -1; ox <= 1; ox++) {
       for (let oz = -1; oz <= 1; oz++) {
-        const list = buildingGrid.get(`${gx + ox},${gz + oz}`);
+        const list = buildingsInCell(`${gx + ox},${gz + oz}`);
         if (!list) continue;
         for (const b of list) {
           if (Math.hypot(x - b.x, z - b.z) > r + b.radius) continue;
@@ -800,7 +813,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     const gz = Math.floor(cz / BLD_CELL);
     for (let ox = -1; ox <= 1; ox++) {
       for (let oz = -1; oz <= 1; oz++) {
-        const list = buildingGrid.get(`${gx + ox},${gz + oz}`);
+        const list = buildingsInCell(`${gx + ox},${gz + oz}`);
         if (!list) continue;
         for (const b of list) {
           if (Math.hypot(cx - b.x, cz - b.z) < radius + b.radius * 0.85) return true;
@@ -880,18 +893,21 @@ export function buildSaltaWorld(scene, worldData, textures) {
     const ext = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
     ext.rotateX(-Math.PI / 2);
     ext.computeVertexNormals();
+    const style = pickDistrictStyle(cx, cz, b.kind);
+    const vTile = style === "commercial" ? b.h / 15 : Math.max(1, Math.round(b.h / 10));
+    const wallPos = ext.attributes.position;
     const uv = ext.attributes.uv;
     const norm = ext.attributes.normal;
     for (let i = 0; i < uv.count; i++) {
       if (Math.abs(norm.getY(i)) > 0.7) {
         uv.setXY(i, 0.04, 0.04);
       } else {
-        uv.setXY(i, uv.getX(i) / 10.5, uv.getY(i) / 10.5);
+        // street level at the bottom of the texture (ExtrudeGeometry counts it from the top down)
+        uv.setXY(i, uv.getX(i) / 10.5, (wallPos.getY(i) / b.h) * vTile);
       }
     }
     ext.translate(cx, baseY, cz);
 
-    const style = pickDistrictStyle(cx, cz, b.kind);
     tagBuilding(ext, style, rand);
     styleWallGeos[style].push(ext);
 
@@ -905,21 +921,45 @@ export function buildSaltaWorld(scene, worldData, textures) {
       waterTankPositions.push({ x: cx, y: baseY + b.h, z: cz });
     }
 
-    registerBldCollision({
-      x: cx,
-      z: cz,
-      hx: w * 0.48,
-      hz: d * 0.48,
-      cos: 1,
-      sin: 0,
-      radius: Math.hypot(w * 0.48, d * 0.48),
+    // solid along its real outline, turned like its longest wall
+    let ex = 1, ez = 0, longest = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (l > longest) {
+        longest = l;
+        ex = (q[0] - p[0]) / l;
+        ez = (q[1] - p[1]) / l;
+      }
+    }
+    for (const c of footprintColliders((i) => pts[i], pts.length, ex, ez)) registerBldCollision(c);
+  }
+
+  const terracottaMat = new THREE.MeshStandardMaterial({
+    map: textures.terracotta.map,
+    normalMap: textures.terracotta.normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughness: 0.78,
+  });
+
+  // 5B. The rest of the city: real footprints and heights from Google Open Buildings
+  if (cityData) {
+    city = createCityBuildings({
+      scene,
+      data: cityData,
+      getHeightAt,
+      isHeroZone,
+      districtStyle: pickDistrictStyle,
+      tints: STYLE_TINTS,
+      wallMaterials: facadeMaterials, // filled below, before the first tile is built
+      terracotta: terracottaMat,
     });
   }
 
-  // 5B. Row houses along every urban street, front wall on the sidewalk line like real Salta blocks
+  // 5C. Only if that file did not load: invented row houses along every urban street, front wall on the sidewalk line like real Salta blocks
   let fillerCount = 0;
   const rowHouses = [];
-  const MAX_FILLERS = 6000;
+  const MAX_FILLERS = city ? 0 : 6000;
   const frand = seededRand(9182026);
   // fill from the city centre outwards, so the blocks people actually drive through get done first
   const segOrder = roadSegments
@@ -990,12 +1030,13 @@ export function buildSaltaWorld(scene, worldData, textures) {
   }
 
   // 3D doors, balconies, grilles, shop windows, awnings and signs on the row houses
+  if (city) rowHouses.push(...city.frontHouses(anchors.centro.x, anchors.centro.z, 9000));
   const facadeDetails = buildFacadeDetails(scene, rowHouses);
 
   // window cells per facade texture repeat (columns, rows)
   const WINDOW_GRIDS = { colonial: [3, 2], chalet: [2, 2], commercial: [4, 5], industrial: [6, 1] };
   for (const style of Object.keys(styleWallGeos)) {
-    if (!styleWallGeos[style].length) continue;
+    if (!styleWallGeos[style].length && !city) continue;
     const texSet = textures.facades[style];
     const mat = new THREE.MeshStandardMaterial({
       map: texSet.map,
@@ -1042,13 +1083,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
   }
 
   if (pitchedRoofGeos.length) {
-    const tMat = new THREE.MeshStandardMaterial({
-      map: textures.terracotta.map,
-      normalMap: textures.terracotta.normalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      roughness: 0.78,
-    });
-    addChunkedMeshes(scene, pitchedRoofGeos, tMat);
+    addChunkedMeshes(scene, pitchedRoofGeos, terracottaMat);
   }
 
   // Rooftop Argentine Water Tanks (Tanques de agua)
@@ -1701,7 +1736,7 @@ export function buildSaltaWorld(scene, worldData, textures) {
     const gz = Math.floor(rz / BLD_CELL);
     for (let ox = -1; ox <= 1; ox++) {
       for (let oz = -1; oz <= 1; oz++) {
-        const list = buildingGrid.get(`${gx + ox},${gz + oz}`);
+        const list = buildingsInCell(`${gx + ox},${gz + oz}`);
         if (!list) continue;
         for (const b of list) {
           const dx = rx - b.x;
@@ -1816,12 +1851,15 @@ export function buildSaltaWorld(scene, worldData, textures) {
     setDetailDistance(d) {
       streets.setDetailDistance(d);
       facadeDetails.setDetailDistance(d);
+      city?.setDetailDistance(d);
     },
     facadeStats: facadeDetails.count,
     monumentSites: MONUMENT_SITES,
     rowHouses,
+    city,
     update(timeSec, px = 0, pz = 0) {
       streets.updateVisibility(px, pz);
+      city?.update(px, pz);
       facadeDetails.updateVisibility(px, pz);
       tresCerritos?.update(timeSec, px, pz);
       // Aviation strobe on Cerro San Bernardo antenna
