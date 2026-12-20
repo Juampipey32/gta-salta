@@ -206,6 +206,246 @@ function addStubble(model) {
   return beard;
 }
 
+// Clothes from the owner's photo: red football shirt with white collar and cuffs, navy shorts and
+// red trainers. The model wears long sleeves and jeans: the cloth past the hem is dropped in the shader.
+const SLEEVE_END = 0.365; // metres from the spine, with the arms out
+const SHORTS_END = 0.545; // height of the hem, just over the knee
+const CUT_GLSL = {
+  head: "attribute vec2 aHem;\nvarying vec2 vHem;\n",
+  set: "#include <begin_vertex>\nvHem = aHem;",
+  drop: "#include <clipping_planes_fragment>\nif (vHem.x < 0.0) discard;",
+};
+function cutAtHem(mat, trim) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = CUT_GLSL.head + sh.vertexShader.replace("#include <begin_vertex>", CUT_GLSL.set);
+    sh.fragmentShader = "varying vec2 vHem;\n" + sh.fragmentShader.replace("#include <clipping_planes_fragment>", CUT_GLSL.drop);
+    if (!trim) return;
+    // y: distance to the edge of collar and cuffs. Two white stripes with a red line between.
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+      float edge = vHem.y;
+      float white = max(1.0 - smoothstep(0.011, 0.013, edge), smoothstep(0.016, 0.018, edge) * (1.0 - smoothstep(0.023, 0.025, edge)));
+      diffuseColor.rgb = edge < -0.5 ? vec3(0.007, 0.011, 0.03) : mix(diffuseColor.rgb, vec3(0.86), white);`
+    );
+  };
+  mat.customProgramCacheKey = () => (trim ? "ropa-hem-trim" : "ropa-hem");
+  return mat;
+}
+
+function paintKit() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 1024;
+  const x = c.getContext("2d");
+  x.fillStyle = "#c4142a";
+  x.fillRect(0, 0, 1024, 1024);
+  // plain striped shield on the left of the chest
+  const shield = () => {
+    x.beginPath();
+    x.moveTo(-26, -30);
+    x.quadraticCurveTo(0, -22, 26, -30);
+    x.quadraticCurveTo(32, 16, 0, 36);
+    x.quadraticCurveTo(-32, 16, -26, -30);
+    x.closePath();
+  };
+  x.save();
+  x.translate(640, 150);
+  shield();
+  x.fillStyle = "#c4142a";
+  x.fill();
+  x.save();
+  x.clip();
+  x.rotate(-0.7);
+  x.fillStyle = "#f2f2f2";
+  x.fillRect(-60, -9, 120, 18);
+  x.restore();
+  shield();
+  x.lineWidth = 4.5;
+  x.strokeStyle = "#f2f2f2";
+  x.stroke();
+  x.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.flipY = false;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+function paintTrainers(map) {
+  const im = map.image;
+  const c = document.createElement("canvas");
+  c.width = im.width;
+  c.height = im.height;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(im, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height);
+  const a = d.data;
+  for (let i = 0; i < a.length; i += 4) {
+    if (a[i] < a[i + 2] * 1.35) continue; // the sole and the laces stay as they are
+    const l = Math.min(1, ((a[i] + a[i + 1] + a[i + 2]) / 3 / 85) ** 1.2);
+    const dark = l < 0.5; // tongue and lining
+    a[i] = dark ? 22 : 214 * l;
+    a[i + 1] = dark ? 22 : 30 * l;
+    a[i + 2] = dark ? 25 : 38 * l;
+  }
+  x.putImageData(d, 0, 0);
+  const t = map.clone();
+  t.image = c;
+  t.needsUpdate = true;
+  return t;
+}
+
+// The body has no arms or legs under the clothes, only hands and ankles, so the bare limbs are
+// lofted here. Each ring: position along the limb, centre and half-widths, in metres with the
+// arms out. Arms run along x (centre y, z), legs along y (centre x, z).
+const ARM_RINGS = [
+  [0.2, 1.375, 0.015, 0.05, 0.053],
+  [0.28, 1.377, 0.018, 0.045, 0.047],
+  [0.35, 1.38, 0.021, 0.043, 0.044],
+  [0.4, 1.381, 0.022, 0.039, 0.041],
+  [0.44, 1.382, 0.022, 0.036, 0.039],
+  [0.49, 1.383, 0.021, 0.039, 0.041],
+  [0.54, 1.383, 0.02, 0.036, 0.039],
+  [0.6, 1.383, 0.018, 0.027, 0.03],
+  [0.64, 1.383, 0.0165, 0.0205, 0.0245],
+  [0.668, 1.382, 0.0168, 0.018, 0.0235],
+];
+const LEG_RINGS = [
+  [0.78, 0.097, 0.01, 0.066, 0.074],
+  [0.65, 0.102, 0.005, 0.062, 0.068],
+  [0.57, 0.107, -0.003, 0.055, 0.061],
+  [0.51, 0.11, -0.009, 0.049, 0.053],
+  [0.46, 0.112, -0.02, 0.047, 0.05],
+  [0.4, 0.114, -0.033, 0.051, 0.055],
+  [0.34, 0.114, -0.04, 0.048, 0.053],
+  [0.28, 0.115, -0.046, 0.038, 0.043],
+  [0.22, 0.118, -0.05, 0.0295, 0.0365],
+  [0.168, 0.117, -0.052, 0.0215, 0.0335],
+];
+const LIMB_SIDES = 18;
+const LIMB_STEPS = 4; // rings between two control rings
+
+function addBareLimbs(model) {
+  let body = null;
+  model.traverse((o) => { if (o.isSkinnedMesh && o.name === "body") body = o; });
+  if (!body) return;
+  model.updateMatrixWorld(true);
+  const bones = body.skeleton.bones;
+  const at = (name) => bones.findIndex((b) => b.name === name);
+  const P = [], SI = [], SW = [], index = [];
+  const limb = (rings, side, isArm) => {
+    const s = side === "l" ? 1 : -1;
+    const upper = at((isArm ? "upperarm_" : "thigh_") + side);
+    const lower = at((isArm ? "lowerarm_" : "calf_") + side);
+    const path = new THREE.CatmullRomCurve3(rings.map((r) => new THREE.Vector3(r[0], r[1], r[2])));
+    const size = new THREE.CatmullRomCurve3(rings.map((r) => new THREE.Vector3(r[0], r[3], r[4])));
+    const c = new THREE.Vector3(), r = new THREE.Vector3();
+    const n = (rings.length - 1) * LIMB_STEPS;
+    const first = P.length / 3;
+    for (let i = 0; i <= n; i++) {
+      path.getPoint(i / n, c);
+      size.getPoint(i / n, r);
+      // how much the lower bone holds this ring
+      const w = isArm ? THREE.MathUtils.smoothstep(c.x, 0.395, 0.485) : 1 - THREE.MathUtils.smoothstep(c.x, 0.455, 0.565);
+      for (let k = 0; k < LIMB_SIDES; k++) {
+        const a = (k / LIMB_SIDES) * Math.PI * 2;
+        const u = c.y + Math.cos(a) * r.y, z = c.z + Math.sin(a) * r.z;
+        if (isArm) P.push(c.x * s, u, z);
+        else P.push(u * s, c.x, z);
+        SI.push(upper, lower, 0, 0);
+        SW.push(1 - w, w, 0, 0);
+        if (i === n) continue;
+        const q = first + i * LIMB_SIDES + k, q1 = first + i * LIMB_SIDES + ((k + 1) % LIMB_SIDES);
+        if (s > 0) index.push(q, q1, q + LIMB_SIDES, q1, q1 + LIMB_SIDES, q + LIMB_SIDES);
+        else index.push(q, q + LIMB_SIDES, q1, q1, q + LIMB_SIDES, q1 + LIMB_SIDES);
+      }
+    }
+  };
+  for (const side of ["l", "r"]) {
+    limb(ARM_RINGS, side, true);
+    limb(LEG_RINGS, side, false);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(SI, 4));
+  g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(SW, 4));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  const mesh = new THREE.SkinnedMesh(g, body.material);
+  mesh.name = "brazos-y-piernas";
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  model.add(mesh);
+  mesh.updateMatrixWorld(true);
+  // the rings are written in the model's own space: undo what the bones add at rest
+  const b = at("pelvis");
+  const rest = bones[b].matrixWorld.clone().multiply(body.skeleton.boneInverses[b]);
+  mesh.bind(body.skeleton, rest.invert().multiply(model.matrixWorld));
+}
+
+function dressLikePhoto(model) {
+  let cloth = null, shoes = null;
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    if (/casualsuit/.test(o.name)) cloth = o;
+    if (/shoes/.test(o.name)) shoes = o;
+  });
+  if (shoes && shoes.material.map) shoes.material.map = paintTrainers(shoes.material.map);
+  if (!cloth) return;
+  model.updateMatrixWorld(true);
+  const toModel = model.matrixWorld.clone().invert().multiply(cloth.matrixWorld);
+  const scale = new THREE.Vector3().setFromMatrixScale(toModel).x || 1;
+  const g = cloth.geometry;
+  const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+  const P = new Float32Array(pos.count * 3);
+  const hem = new Float32Array(pos.count * 2);
+  const v = new THREE.Vector3(), n = new THREE.Vector3();
+  const { smoothstep } = THREE.MathUtils;
+  // one shared normal per point, so the two sides of a seam move together
+  const key = (i) => `${pos.getX(i).toFixed(4)},${pos.getY(i).toFixed(4)},${pos.getZ(i).toFixed(4)}`;
+  const seam = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const k = key(i);
+    if (!seam.has(k)) seam.set(k, new THREE.Vector3());
+    seam.get(k).add(n.fromBufferAttribute(nor, i).normalize());
+  }
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const ox = v.x, oy = v.y, oz = v.z;
+    cloth.applyBoneTransform(i, v);
+    v.applyMatrix4(toModel);
+    const ax = Math.abs(v.x);
+    const U = uv.getX(i), W = uv.getY(i);
+    const shorts = W > 0.415 && v.y < 1.1;
+    const sleeve = !shorts && U > 0.71;
+    let cut = 1, edge = 1, out = 0;
+    if (shorts) {
+      cut = v.y - SHORTS_END;
+      edge = -1; // painted navy in the shader
+      out = 0.02 * (1 - smoothstep(v.y, SHORTS_END, 0.85)); // loose legs
+    } else if (sleeve) {
+      cut = edge = SLEEVE_END - ax;
+      out = 0.014 * smoothstep(ax, 0.2, SLEEVE_END);
+    } else {
+      edge = Math.hypot(v.x, v.z - 0.03) - 0.078 + Math.max(0, 1.43 - v.y); // around the neck
+      out = 0.008 * (1 - smoothstep(v.y, 0.9, 1.15));
+    }
+    hem[i * 2] = cut;
+    hem[i * 2 + 1] = shorts ? edge : Math.max(0, edge);
+    n.copy(seam.get(key(i))).normalize().multiplyScalar(out / scale);
+    P[i * 3] = ox + n.x; P[i * 3 + 1] = oy + n.y; P[i * 3 + 2] = oz + n.z;
+  }
+  g.setAttribute("position", new THREE.BufferAttribute(P, 3));
+  g.setAttribute("aHem", new THREE.BufferAttribute(hem, 2));
+  const mat = cloth.material.clone();
+  mat.map = paintKit();
+  mat.side = THREE.DoubleSide;
+  mat.roughness = 0.72;
+  mat.metalness = 0;
+  cloth.material = cutAtHem(mat, true);
+  cloth.customDepthMaterial = cutAtHem(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), false);
+}
+
 function makeFeetShadow() {
   const c = document.createElement("canvas");
   c.width = 64;
@@ -389,6 +629,8 @@ export function createPlayerCharacter() {
 
     trimHair(model);
     addStubble(model);
+    addBareLimbs(model);
+    dressLikePhoto(model);
 
     body.visible = false;
     root.add(model);
