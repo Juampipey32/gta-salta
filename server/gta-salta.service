@@ -1,0 +1,15 @@
+[Unit]
+Description=GTA Salta - servidor multijugador
+
+[Service]
+WorkingDirectory=%h/gta-salta
+ExecStart=%h/.local/bin/node server.mjs
+Environment=PUERTO=8211 DIRECCION=127.0.0.1 PROXY=1 LOCAL=0
+Environment=ORIGENES=https://juampipey32.github.io
+Restart=always
+RestartSec=3
+MemoryMax=300M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
