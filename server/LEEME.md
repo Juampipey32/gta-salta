@@ -17,6 +17,10 @@ Abierto desde `localhost`, el juego usa ese servidor solo.
 La página va por https, así que el navegador exige `wss://`: hace falta un nombre con certificado.
 Sin dominio propio sirve `1-2-3-4.sslip.io`, con la IP del VPS separada por guiones.
 
+**Así está en el VPS de Juampi:** archivos en `~/gta-salta`, servicio de usuario `gta-salta.service`
+(`systemctl --user status gta-salta`) en `127.0.0.1:8211`, y `setup-nginx.sh` (una vez, como root)
+lo publica por https sin tocar los otros sitios.
+
 **Con Docker y los puertos 80 y 443 libres:**
 ```
 DOMINIO=juego.midominio.com docker compose up -d --build
