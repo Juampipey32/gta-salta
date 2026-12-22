@@ -285,7 +285,22 @@ class GameApp {
       this.applyQuality(this.qualityKey);
       this.syncTouchVisibility();
       this.beginPlay();
-      if (who) this.online = new Online(this, this.onlineMenu.url, who);
+      if (who) {
+        // The first frames can freeze the page for many seconds while the graphics card
+        // prepares, and the server hangs up on whoever takes 8 s to say hello: connect
+        // once ten frames in a row have come out without a freeze.
+        const begun = performance.now();
+        let last = begun;
+        let smooth = 0;
+        const wait = () => {
+          const now = performance.now();
+          smooth = now - last < 700 ? smooth + 1 : 0;
+          last = now;
+          if (smooth < 10 && now - begun < 60000) requestAnimationFrame(wait);
+          else this.online = new Online(this, this.onlineMenu.url, who);
+        };
+        requestAnimationFrame(wait);
+      }
 
       this.started = true;
       $("loading-overlay").hidden = true;
