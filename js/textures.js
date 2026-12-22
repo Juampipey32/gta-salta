@@ -73,7 +73,7 @@ export function loadSaltaTextures(maxAnisotropy = 4) {
     cosaltaSign: createCosaltaSignTexture(),
     homeSign: createStreetSignTexture("Los Azahares", "69"),
     cosaltaStreetSign: createStreetSignTexture("Los Lanceros", "1450"),
-    guemesSign: createStreetSignTexture("Paseo Güemes", "MONUMENTO"),
+    guemesSign: createStreetSignTexture("Paseo Güemes", "Monumento"),
     plate: createPlateTexture("AB 207 SA"),
     glowWarm: createGlowSpriteTexture(255, 206, 128),
     glowWhite: createGlowSpriteTexture(255, 248, 232),
@@ -140,16 +140,16 @@ export function createCosaltaSignTexture() {
   ctx.shadowColor = "rgba(0,0,0,0.45)";
   ctx.shadowBlur = 10;
   ctx.fillStyle = "#ffffff";
-  ctx.font = "900 108px 'Arial Black', Impact, sans-serif";
+  ctx.font = "900 108px Archivo, 'Arial Black', sans-serif";
   ctx.fillText("COSALTA", 512, 124);
   ctx.shadowBlur = 0;
 
   ctx.fillStyle = "#ffe066";
-  ctx.font = "700 29px 'Segoe UI', Arial, sans-serif";
+  ctx.font = "700 29px Archivo, Arial, sans-serif";
   ctx.fillText("COOPERATIVA SALTEÑA DE TAMBEROS · LÁCTEOS DE SALTA", 512, 168);
 
   ctx.fillStyle = "#082557";
-  ctx.font = "800 28px 'Segoe UI', Arial, sans-serif";
+  ctx.font = "800 28px Archivo, Arial, sans-serif";
   ctx.fillText("PLANTA INDUSTRIAL · LOS LANCEROS 1450", 512, 234);
 
   const tex = new THREE.CanvasTexture(c);
@@ -161,7 +161,7 @@ export function createStreetSignTexture(streetName, numberText = "") {
   const c = makeCanvas(512, 192);
   const ctx = c.getContext("2d");
 
-  ctx.fillStyle = "#0b3778";
+  ctx.fillStyle = "#17479e";
   ctx.fillRect(0, 0, 512, 192);
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 8;
@@ -169,17 +169,17 @@ export function createStreetSignTexture(streetName, numberText = "") {
 
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "center";
-  const fontSize = streetName.length > 20 ? 34 : 42;
-  ctx.font = `900 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
-  ctx.fillText(streetName.toUpperCase(), 256, 86);
+  const fontSize = streetName.length > 20 ? 48 : 68;
+  ctx.font = `900 ${fontSize}px Archivo, Arial, sans-serif`;
+  ctx.fillText(streetName, 256, 90, 460);
 
   ctx.fillStyle = "#f4f7fc";
   ctx.fillRect(14, 124, 484, 54);
 
-  ctx.fillStyle = "#0b3778";
-  ctx.font = "800 28px 'Segoe UI', Arial, sans-serif";
-  const footer = numberText ? `ALTURA ${numberText} · SALTA CAPITAL` : "SALTA CAPITAL";
-  ctx.fillText(footer, 256, 160);
+  ctx.fillStyle = "#17479e";
+  ctx.font = "850 44px Archivo, Arial, sans-serif";
+  const footer = numberText ? numberText : "Salta";
+  ctx.fillText(footer, 256, 166);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -204,7 +204,7 @@ export function createPlateTexture(plateText = "AB 207 SA") {
   ctx.fillText("REPÚBLICA ARGENTINA", 128, 15);
 
   ctx.fillStyle = "#111318";
-  ctx.font = "900 38px 'Arial Black', Impact, sans-serif";
+  ctx.font = "900 38px Archivo, 'Arial Black', sans-serif";
   ctx.fillText(plateText, 128, 66);
 
   const tex = new THREE.CanvasTexture(c);

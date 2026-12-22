@@ -149,8 +149,8 @@ function makeSignAtlas() {
     x.textAlign = "center";
     x.textBaseline = "middle";
     let size = 40;
-    x.font = `800 ${size}px 'Arial Black', Arial, sans-serif`;
-    while (x.measureText(name).width > 470 && size > 18) x.font = `800 ${(size -= 2)}px 'Arial Black', Arial, sans-serif`;
+    x.font = `800 ${size}px Archivo, 'Arial Black', Arial, sans-serif`;
+    while (x.measureText(name).width > 470 && size > 18) x.font = `800 ${(size -= 2)}px Archivo, 'Arial Black', Arial, sans-serif`;
     x.fillText(name, 256, y + 34);
   });
   const t = new THREE.CanvasTexture(c);

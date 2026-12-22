@@ -1,3 +1,7 @@
+import { iconImage } from "./icons.js";
+
+const SIZE = 144; // drawing units; the canvas has twice the pixels
+
 export class Minimap {
   constructor(canvas, worldData) {
     this.canvas = canvas;
@@ -9,16 +13,17 @@ export class Minimap {
 
   render(px, pz, pyaw, carX, carZ, inCar, trafficVehicles, guide = null, pins = [], players = []) {
     const ctx = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
+    const w = SIZE;
+    const h = SIZE;
     const cx = w * 0.5;
     const cy = h * 0.5;
     const scale = 0.42; // ~190m radius visible on minimap
 
-    ctx.clearRect(0, 0, w, h);
+    const ratio = this.canvas.width / SIZE;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 
-    // GTA-style dark radar background
-    ctx.fillStyle = "#11161f";
+    // Same colours as the big map
+    ctx.fillStyle = "#3a2e27";
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
@@ -38,7 +43,7 @@ export class Minimap {
       if (dx0 * dx0 + dz0 * dz0 > maxRangeSq * 1.8) continue;
 
       const isAve = r.cls === "trunk" || r.cls === "primary" || r.cls === "secondary";
-      ctx.strokeStyle = isAve ? "#465164" : "#2b3340";
+      ctx.strokeStyle = isAve ? "#e9d9c0" : "#7b685b";
       ctx.lineWidth = isAve ? 5.2 : 2.6;
       ctx.beginPath();
       for (let i = 0; i < r.pts.length; i++) {
@@ -52,8 +57,8 @@ export class Minimap {
 
     // GPS route still ahead
     if (guide?.target && guide.pts.length > 1) {
-      ctx.strokeStyle = "#b066ff";
-      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = "#35e08a";
+      ctx.lineWidth = 5;
       ctx.beginPath();
       const p0 = guide.pointAt(guide.at);
       ctx.moveTo((p0.x - px) * scale, (p0.z - pz) * scale);
@@ -65,7 +70,7 @@ export class Minimap {
     }
 
     // Nearby traffic dots
-    ctx.fillStyle = "rgba(215, 224, 240, 0.72)";
+    ctx.fillStyle = "#1c1512";
     for (const v of trafficVehicles) {
       const rx = (v.x - px) * scale;
       const rz = (v.z - pz) * scale;
@@ -74,51 +79,35 @@ export class Minimap {
       }
     }
 
-    // Parked Peugeot 207 marker when on foot
-    if (!inCar) {
-      const cxCar = (carX - px) * scale;
-      const czCar = (carZ - pz) * scale;
-      ctx.fillStyle = "#36b6ff";
-      ctx.beginPath();
-      ctx.arc(cxCar, czCar, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-
-    // Clamped edge icons: home, missions, workshop and the current target
-    const drawEdgePin = (wx, wz, label, bg, fg) => {
-      const rx = (wx - px) * scale;
-      const rz = (wz - pz) * scale;
-      const dist = Math.hypot(rx, rz);
-      const maxR = Math.min(cx, cy) - 12;
-      const clampedR = Math.min(dist, maxR);
-      const ang = Math.atan2(rz, rx);
-      const ix = Math.cos(ang) * clampedR;
-      const iy = Math.sin(ang) * clampedR;
-
+    // Round pins with an icon; the ones with `edge` wait on the rim when they are further away
+    const pin = (p) => {
+      let x = (p.x - px) * scale;
+      let y = (p.z - pz) * scale;
+      const d = Math.hypot(x, y);
+      const max = cx - 11;
+      if (d > max) {
+        if (!p.edge) return;
+        x *= max / d;
+        y *= max / d;
+      }
       ctx.save();
-      ctx.translate(ix, iy);
-      ctx.rotate(-pyaw); // Keep letter upright
-      ctx.fillStyle = bg;
+      ctx.translate(x, y);
+      ctx.rotate(-pyaw); // upright
+      ctx.fillStyle = p.bg;
+      ctx.strokeStyle = "#1c1512";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#11161f";
-      ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.fillStyle = fg;
-      ctx.font = "900 10px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, 0, 0.5);
+      const img = iconImage(p.icon, p.fg);
+      if (img.complete && img.naturalWidth) ctx.drawImage(img, -5.5, -5.5, 11, 11);
       ctx.restore();
     };
-
-    drawEdgePin(this.home.x, this.home.z, "H", "#39d98a", "#081410");
-    for (const p of pins) drawEdgePin(p.x, p.z, p.label, p.bg, p.fg || "#1a1200");
-    for (const p of players) drawEdgePin(p.x, p.z, p.label, "#e6498b", "#ffffff");
+    pin({ x: this.home.x, z: this.home.z, icon: "house", bg: "#b3122a", fg: "#fffaf0", edge: true });
+    if (!inCar) pin({ x: carX, z: carZ, icon: "car-front", bg: "#fffaf0", fg: "#1c1512", edge: true });
+    for (const p of pins) pin(p);
+    for (const p of players) pin({ ...p, icon: "users", bg: "#35e08a", fg: "#1c1512", edge: true });
 
     ctx.restore();
 
@@ -126,7 +115,7 @@ export class Minimap {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = "#0b0f17";
+    ctx.strokeStyle = "#1c1512";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, -7.5);
@@ -142,8 +131,8 @@ export class Minimap {
     const nAng = pyaw - Math.PI / 2;
     const nx = cx + Math.cos(nAng) * (cx - 9);
     const ny = cy + Math.sin(nAng) * (cy - 9);
-    ctx.fillStyle = "#ff5b69";
-    ctx.font = "900 10px sans-serif";
+    ctx.fillStyle = "#fffaf0";
+    ctx.font = "850 12px Archivo, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("N", nx, ny);
