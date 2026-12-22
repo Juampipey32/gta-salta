@@ -32,7 +32,7 @@ function makeCosaltaSideTex() {
   ctx.fillStyle = "#48a2eb";
   ctx.fillRect(0, 166, 512, 14);
   ctx.fillStyle = "#0e499c";
-  ctx.font = "900 72px 'Arial Black', Impact, sans-serif";
+  ctx.font = "900 72px Archivo, 'Arial Black', sans-serif";
   ctx.textAlign = "center";
   ctx.fillText("COSALTA", 256, 86);
   ctx.fillStyle = "#ffffff";

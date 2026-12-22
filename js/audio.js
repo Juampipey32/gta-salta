@@ -7,8 +7,9 @@ export class GameAudio {
     this.engineGain = null;
     this.skidGain = null;
     this.muted = false;
+    this.volume = 0.7;
     this.radioStation = 0; // 0: OFF, 1: FM CUMBIA NORTEÑA, 2: FOLKLORE BEATS, 3: VICE SUNSET
-    this.radioNames = ["APAGADA", "FM CUMBIA SALTA", "FOLKLORE BEATS", "VICE SUNSET FM"];
+    this.radioNames = ["Apagada", "Cumbia Salta", "Folklore", "Vice Sunset"];
     this.radioTimer = null;
     this.radioStep = 0;
   }
@@ -23,7 +24,7 @@ export class GameAudio {
 
     this.ctx = new AC();
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.42;
+    this.master.gain.value = this.volume * 0.6;
     this.master.connect(this.ctx.destination);
 
     // Peugeot 207 engine synth (dual detuned sawtooth + lowpass)
@@ -75,10 +76,12 @@ export class GameAudio {
     noiseSrc.start();
   }
 
-  setMuted(m) {
-    this.muted = !!m;
+  // 0 to 1
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, v));
+    this.muted = this.volume === 0;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+      this.master.gain.setTargetAtTime(this.volume * 0.6, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -209,8 +212,12 @@ export class GameAudio {
   }
 
   cycleRadio() {
+    return this.setRadio((this.radioStation + 1) % this.radioNames.length);
+  }
+
+  setRadio(i) {
     this.init();
-    this.radioStation = (this.radioStation + 1) % this.radioNames.length;
+    this.radioStation = i;
     this.stopRadioLoop();
     if (this.radioStation > 0) {
       this.startRadioLoop();

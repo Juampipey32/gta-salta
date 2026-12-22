@@ -1804,6 +1804,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
     getHeightAt,
     getWalkHeightAt: (x, z) => getHeightAt(x, z) + streets.walkOffsetAt(x, z),
     streetStats: streets.stats,
+    streetLamps: streets.lamps,
     getStreetInfoAt,
     resolveBuildingCollision,
     roadSegments,

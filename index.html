@@ -3,202 +3,121 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-  <meta name="theme-color" content="#160f1c">
+  <meta name="theme-color" content="#1c1512">
   <!-- Multiplayer server, e.g. wss://juego.example.com . Empty: the option stays hidden -->
   <meta name="servidor-multijugador" content="wss://srv1916091.hstgr.cloud">
-  <title>GTA: Salta Capital · Peugeot 207 Edition</title>
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <title>GTA: Salta Capital</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23b3122a'/%3E%3Crect x='5' width='4' height='32' fill='%231c1512'/%3E%3Crect x='23' width='4' height='32' fill='%231c1512'/%3E%3C/svg%3E">
+  <link rel="preload" href="./assets/fuentes/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/cover_salta.webp" as="image">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <canvas id="world" aria-label="Mundo 3D de Salta Capital"></canvas>
 
-  <!-- TITLE / COVER SCREEN -->
+  <!-- COVER -->
   <section id="title-screen">
     <div class="cover-bg"></div>
     <div class="cover-scrim"></div>
-    <div class="title-layout">
-      <div class="title-card">
-        <div class="eyebrow">OPEN WORLD 3D · MAPA REAL DE SALTA</div>
-        <h1>SALTA<span>CAPITAL</span></h1>
-        <p class="subtitle">
-          Misión 01 · <b>A Laburar en Cosalta</b><br>
-          Subite a tu <b>Peugeot 207 negro</b> en <i>Los Azahares 69 (Tres Cerritos)</i> y cruzá la ciudad hasta <i>Cosalta (Los Lanceros 1450)</i>.
-        </p>
+    <div class="poncho" aria-hidden="true"></div>
+    <div class="cover">
+      <h1>Salta <br>Capital</h1>
 
-        <div class="option-row">
-          <span class="opt-label">HORARIO</span>
-          <div class="pill-group">
-            <button class="pill active" data-time="sunset">Atardecer</button>
-            <button class="pill" data-time="morning">Mañana</button>
-            <button class="pill" data-time="noon">Siesta</button>
-            <button class="pill" data-time="night">Noche</button>
-          </div>
-        </div>
+      <nav id="cover-home" class="cover-page cover-menu">
+        <button id="btn-start" class="btn-main"><span id="start-label">Empezar</span><small id="save-info">Subite al 207 y cruzá la ciudad</small></button>
+        <button id="btn-cover-online" data-cover="online" class="cover-link" hidden><i data-ico="users"></i>Jugar con otros</button>
+        <button data-cover="options" class="cover-link"><i data-ico="settings"></i>Opciones</button>
+        <button id="btn-new-game" class="cover-link" hidden><i data-ico="rotate-ccw"></i><span>Partida nueva</span></button>
+        <button data-cover="credits" class="cover-link"><i data-ico="star"></i>Créditos</button>
+      </nav>
 
-        <div class="option-row">
-          <span class="opt-label">GRÁFICOS</span>
-          <div class="pill-group">
-            <button class="pill active" data-quality="high">Alta</button>
-            <button class="pill" data-quality="medium">Media</button>
-            <button class="pill" data-quality="low">Rápida</button>
-          </div>
+      <form id="cover-online" class="cover-page" hidden>
+        <label class="field">Tu nombre <input id="net-name" maxlength="16" autocomplete="nickname" placeholder="Salteño"></label>
+        <label class="field">Sala <input id="net-room" maxlength="20" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="salta"></label>
+        <p class="hint">La sala «salta» está abierta a todos. Poné otra palabra para jugar solo con tus amigos.</p>
+        <div class="field">Color de tu 207 <div class="swatches" id="net-colors" role="group" aria-label="Color de tu 207"></div></div>
+        <div class="cover-actions">
+          <button type="button" class="btn" data-cover="home"><i data-ico="arrow-left"></i>Volver</button>
+          <button class="btn-main">Entrar a la sala</button>
         </div>
+      </form>
 
-        <div id="online-row" class="option-row" hidden>
-          <span class="opt-label">JUGAR</span>
-          <div class="pill-group">
-            <button class="pill active" data-modo="solo">Solo</button>
-            <button class="pill" data-modo="multi">Con otros</button>
-          </div>
-          <div id="online-fields" class="online-fields" hidden>
-            <label>Tu nombre <input id="net-name" maxlength="16" autocomplete="nickname" placeholder="Salteño"></label>
-            <label>Sala <input id="net-room" maxlength="20" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="salta (abierta a todos)"></label>
-            <div class="swatches" id="net-colors" role="group" aria-label="Color de tu 207"></div>
-          </div>
-        </div>
+      <div id="cover-options" class="cover-page" hidden>
+        <div class="field">Gráficos <div class="seg"><button type="button" data-quality="high">Alta</button><button type="button" data-quality="medium">Media</button><button type="button" data-quality="low">Rápida</button></div></div>
+        <div class="field">Hora del día <div class="seg"><button type="button" data-time="sunset">Atardecer</button><button type="button" data-time="morning">Mañana</button><button type="button" data-time="noon">Siesta</button><button type="button" data-time="night">Noche</button></div></div>
+        <p class="hint">Si el juego va lento, probá con Rápida. Todo esto se cambia también jugando, desde el menú.</p>
+        <div class="cover-actions"><button type="button" class="btn" data-cover="home"><i data-ico="arrow-left"></i>Volver</button></div>
+      </div>
 
-        <button id="btn-start" class="cta-btn">ARRANCAR MISIÓN ▶</button>
-        <div id="save-row" class="save-row" hidden>
-          <span id="save-info"></span>
-          <button id="btn-new-game" class="pill">Partida nueva</button>
-        </div>
-        <div class="specs-note">
-          7.32 km reales · 1.748 calles · más de 90.000 edificios reales · Relieve Cerro San Bernardo · PC &amp; Móvil
-        </div>
-        <div class="specs-note credits-note">
-          Mapa: © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (ODbL). Edificios: <a href="https://sites.research.google/open-buildings/" target="_blank" rel="noopener">Google Open Buildings</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), modificados. Personaje: MakeHuman y Quaternius (CC0). Tono de piel: Monk Skin Tone Scale, Dr. Ellis Monk y Google, <a href="https://skintone.google" target="_blank" rel="noopener">skintone.google</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Árboles: EZ-Tree de Daniel Greenheck (MIT). Cielos y corteza: Poly Haven (CC0). 207: hecho con <a href="https://www.meshy.ai" target="_blank" rel="noopener">Meshy</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) sobre una foto de order_242 (<a href="https://creativecommons.org/licenses/by-sa/2.0/" target="_blank" rel="noopener">CC BY-SA 2.0</a>).
-        </div>
+      <div id="cover-credits" class="cover-page" hidden>
+        <p class="credits">Mapa: © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (ODbL). Edificios: <a href="https://sites.research.google/open-buildings/" target="_blank" rel="noopener">Google Open Buildings</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), modificados. Personaje: MakeHuman y Quaternius (CC0). Tono de piel: Monk Skin Tone Scale, Dr. Ellis Monk y Google, <a href="https://skintone.google" target="_blank" rel="noopener">skintone.google</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Árboles: EZ-Tree de Daniel Greenheck (MIT). Cielos y corteza: Poly Haven (CC0). 207: hecho con <a href="https://www.meshy.ai" target="_blank" rel="noopener">Meshy</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) sobre una foto de order_242 (<a href="https://creativecommons.org/licenses/by-sa/2.0/" target="_blank" rel="noopener">CC BY-SA 2.0</a>). Letra: <a href="https://github.com/Omnibus-Type/Archivo" target="_blank" rel="noopener">Archivo</a> de Omnibus-Type (OFL). Íconos: <a href="https://lucide.dev" target="_blank" rel="noopener">Lucide</a> (ISC).</p>
+        <div class="cover-actions"><button type="button" class="btn" data-cover="home"><i data-ico="arrow-left"></i>Volver</button></div>
       </div>
     </div>
+    <p class="cover-map">Mapa © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
   </section>
 
-  <!-- LOADING OVERLAY -->
+  <!-- LOADING: over the cover picture -->
   <div id="loading-overlay" hidden>
     <div class="loader-box">
-      <div class="spinner"></div>
-      <h2>CARGANDO SALTA CAPITAL</h2>
-      <p id="loading-text">Inicializando mapa...</p>
+      <p id="loading-text" role="status">Abriendo el mapa</p>
+      <div class="loader-road"><i id="loading-bar"></i></div>
+      <p id="loading-tip" class="hint"></p>
     </div>
   </div>
 
-  <!-- IN-GAME HUD -->
+  <!-- IN-GAME: everything is a street sign. Blue: where you are. Green: where you go. Yellow: act. -->
   <div id="hud" hidden>
-    <!-- Top Left: GTA Radar Minimap -->
     <div class="hud-radar-wrap">
-      <div class="radar-ring">
-        <canvas id="minimap-canvas" width="144" height="144"></canvas>
-      </div>
+      <div class="radar-ring"><canvas id="minimap-canvas" width="288" height="288"></canvas></div>
       <div class="street-badge" id="hud-street">Los Azahares</div>
     </div>
 
-    <!-- Top Center: Mission Objective -->
-    <div class="hud-mission-bar">
-      <div class="mission-top">
-        <span class="mission-tag" id="hud-tag">MISIÓN 01</span>
-        <span class="mission-timer" id="hud-timer">6:00</span>
-        <span class="mission-dist" id="hud-dist">7.32 km</span>
-      </div>
-      <div class="mission-obj" id="hud-objective">Subite al Peugeot 207 negro</div>
+    <div class="route-sign">
+      <div class="route-top"><span id="hud-tag"></span><b id="hud-timer"></b></div>
+      <div class="route-main"><span id="hud-objective"></span><b id="hud-dist"></b></div>
     </div>
     <button id="hud-prompt" class="hud-prompt" hidden></button>
 
-    <!-- Top Right: Radio, Audio, Quick Menu & Speed -->
     <div class="hud-top-right">
-      <div class="action-chips">
-        <button id="btn-radio" class="chip-btn" title="Cambiar Radio (Q)">📻 <span id="radio-label">APAGADA</span></button>
-        <button id="btn-mute" class="chip-btn" title="Silenciar Audio">🔊</button>
-        <button id="btn-online" class="chip-btn" title="Jugadores y chat (Enter)" hidden>👥 <span id="online-count">–</span></button>
-        <button id="btn-missions" class="chip-btn accent" title="Misiones (M)">📋 <span class="chip-label">Misiones</span></button>
-        <button id="btn-menu-toggle" class="chip-btn accent" title="Zonas y Opciones">☰ <span class="chip-label">Zonas</span></button>
+      <div class="hud-buttons">
+        <button id="btn-online" class="icon-btn" title="Jugadores y chat (Enter)" aria-label="Jugadores y chat" hidden><i data-ico="users"></i><span id="online-count">–</span></button>
+        <button id="btn-map" class="icon-btn" title="Mapa (N)" aria-label="Mapa"><i data-ico="map"></i></button>
+        <button id="btn-menu-toggle" class="icon-btn" title="Menú (Esc)" aria-label="Menú"><i data-ico="menu"></i></button>
       </div>
       <div class="hud-money" id="hud-money">$ 0</div>
-      <div class="car-cluster">
-        <div class="speed-box">
-          <span id="hud-speed">0</span>
-          <small>KM/H · <b id="hud-gear">PIE</b></small>
-        </div>
-        <div class="health-wrap" title="Integridad del Peugeot 207">
-          <span>207</span>
-          <div class="health-bar"><i id="hud-health-fill"></i></div>
-        </div>
-      </div>
     </div>
 
-    <!-- Quick Teleport & Settings Drawer -->
-    <div id="quick-drawer" class="quick-drawer" hidden>
-      <div class="drawer-sec">
-        <div class="drawer-title">VIAJE RÁPIDO EN SALTA</div>
-        <div class="drawer-grid">
-          <button data-tp="home">🏠 Los Azahares 69</button>
-          <button data-tp="guemes">🐎 Mon. Güemes</button>
-          <button data-tp="centro">🏛️ Centro Salta</button>
-          <button data-tp="cosalta">🏭 Cosalta 1450</button>
-        </div>
-      </div>
-      <div class="drawer-sec">
-        <div class="drawer-title">HORARIO</div>
-        <div class="drawer-row">
-          <button data-hud-time="sunset">Atardecer</button>
-          <button data-hud-time="morning">Mañana</button>
-          <button data-hud-time="noon">Siesta</button>
-          <button data-hud-time="night">Noche</button>
-        </div>
-      </div>
-      <div class="drawer-sec">
-        <div class="drawer-title">CALIDAD Y CONTROLES</div>
-        <div class="drawer-row">
-          <button data-hud-quality="high">Alta</button>
-          <button data-hud-quality="medium">Media</button>
-          <button data-hud-quality="low">Rápida</button>
-        </div>
-        <label class="sens-row" for="sens-range">
-          <span>Sensibilidad de la cámara</span>
-          <b id="sens-value">1.0</b>
-        </label>
-        <input id="sens-range" class="sens-range" type="range" min="0.2" max="3" step="0.1" value="1" />
-        <div class="drawer-row" style="margin-top:6px;">
-          <button id="btn-toggle-touch">📱 Controles Táctiles</button>
-          <button id="btn-steer-mode"></button>
-          <button id="btn-fullscreen">⛶ Pantalla completa</button>
-          <button id="btn-restart">↻ Volver a casa</button>
-        </div>
-      </div>
+    <div id="cluster" class="cluster">
+      <svg viewBox="0 0 160 160" aria-hidden="true">
+        <circle class="dial" cx="80" cy="80" r="76"/>
+        <path class="dial-track" pathLength="100" d="M36.2 123.8 A62 62 0 1 1 123.8 123.8"/>
+        <path id="dial-fill" class="dial-fill" pathLength="100" d="M36.2 123.8 A62 62 0 1 1 123.8 123.8"/>
+      </svg>
+      <b id="hud-speed">0</b>
+      <small>km/h</small>
+      <span id="hud-gear">N</span>
+      <div class="health-wrap" title="Estado del 207"><i data-ico="car-front"></i><div class="health-bar"><i id="hud-health-fill"></i></div></div>
     </div>
 
     <!-- Multiplayer: who is here, chat -->
-    <div id="online-panel" class="quick-drawer" hidden>
+    <div id="online-panel" class="side-panel" hidden>
       <div class="online-head">
-        <div class="drawer-title">JUGADORES</div>
-        <button id="online-close" aria-label="Cerrar">✕</button>
+        <h2>Jugadores</h2>
+        <button id="online-close" class="icon-btn" aria-label="Cerrar"><i data-ico="x"></i></button>
       </div>
-      <div id="online-status" class="online-status" role="status"></div>
+      <div id="online-status" class="hint" role="status"></div>
       <ul id="online-list" class="online-list"></ul>
-      <button id="online-invite">🔗 Invitar a esta sala</button>
+      <button id="online-invite" class="btn"><i data-ico="link"></i>Invitar a esta sala</button>
       <form id="chat-form" class="chat-form">
         <input id="chat-input" maxlength="120" autocomplete="off" enterkeyhint="send" aria-label="Mensaje" placeholder="Escribí un mensaje">
-        <button>Enviar</button>
+        <button class="icon-btn" aria-label="Enviar"><i data-ico="send"></i></button>
       </form>
     </div>
     <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
 
-    <!-- Dynamic Toast -->
-    <div id="toast-banner" class="toast-banner"></div>
-
-    <!-- Desktop Controls Hint -->
-    <div id="desktop-hints" class="desktop-hints">
-      <span><b>WASD</b> Mover/Manejar</span>
-      <span><b>CLIC</b> Mirar con el mouse</span>
-      <span><b>F</b> Subir/Bajar 207</span>
-      <span><b>SPACE</b> Drift/Saltar</span>
-      <span><b>E</b> Aceptar</span>
-      <span><b>M</b> Misiones</span>
-      <span><b>C</b> Cámara</span>
-      <span><b>L</b> Luces</span>
-      <span><b>Q</b> Radio</span>
-      <span><b>H</b> Bocina</span>
-      <span><b>T</b> Hora</span>
-      <span><b>R</b> Volver a calle</span>
-    </div>
+    <div id="toast-banner" class="toast-banner" role="status"></div>
+    <div id="desktop-hints" class="desktop-hints"></div>
 
     <!-- Mobile Multi-Touch Controls -->
     <div id="touch-controls" hidden>
@@ -213,15 +132,15 @@
         </div>
         <div class="touch-right-pad">
           <div class="t-mini-row">
-            <button id="t-exit" class="t-mini">🚗 Bajar</button>
-            <button id="t-cam" class="t-mini">🎥</button>
-            <button id="t-lights" class="t-mini">💡</button>
-            <button id="t-horn" class="t-mini">📯</button>
+            <button id="t-exit" class="t-mini"><i data-ico="car-front"></i>Bajar</button>
+            <button id="t-cam" class="t-mini" aria-label="Cambiar cámara"><i data-ico="video"></i></button>
+            <button id="t-lights" class="t-mini" aria-label="Luces"><i data-ico="lightbulb"></i></button>
+            <button id="t-horn" class="t-mini" aria-label="Bocina"><i data-ico="megaphone"></i></button>
           </div>
           <div id="t-pedals" class="t-pedals">
-            <button id="t-drift" class="t-pedal drift">DRIFT</button>
-            <button id="t-brake" class="t-pedal brake">FRENO</button>
-            <button id="t-gas" class="t-pedal gas">ACEL</button>
+            <button id="t-drift" class="t-pedal drift">Drift</button>
+            <button id="t-brake" class="t-pedal brake">Freno</button>
+            <button id="t-gas" class="t-pedal gas">Acelerar</button>
           </div>
         </div>
       </div>
@@ -235,36 +154,88 @@
         </div>
         <div class="touch-right-pad">
           <div class="t-pedal-row">
-            <button id="t-jump" class="t-pedal">SALTAR</button>
-            <button id="t-enter" class="t-pedal enter" hidden>🚗 SUBIR</button>
+            <button id="t-jump" class="t-pedal">Saltar</button>
+            <button id="t-enter" class="t-pedal enter" hidden><i data-ico="car-front"></i>Subir</button>
           </div>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- PAUSE MENU -->
+  <div id="menu" hidden>
+    <div class="poncho" aria-hidden="true"></div>
+    <nav class="menu-nav" role="tablist" aria-label="Menú">
+      <button role="tab" data-tab="mapa"><i data-ico="map"></i>Mapa</button>
+      <button role="tab" data-tab="misiones"><i data-ico="flag"></i>Misiones</button>
+      <button role="tab" data-tab="ajustes"><i data-ico="settings"></i>Ajustes</button>
+      <button role="tab" data-tab="controles"><i data-ico="keyboard"></i>Controles</button>
+      <button id="btn-resume" class="btn-main">Seguir jugando</button>
+    </nav>
+    <div class="menu-body">
+      <section data-page="mapa" class="map-page" hidden>
+        <canvas id="city-map" aria-label="Mapa de Salta. Tocá un lugar para marcarlo en el GPS"></canvas>
+        <div class="map-zoom">
+          <button id="map-in" class="icon-btn" aria-label="Acercar"><i data-ico="plus"></i></button>
+          <button id="map-out" class="icon-btn" aria-label="Alejar"><i data-ico="minus"></i></button>
+          <button id="map-me" class="icon-btn" aria-label="Dónde estoy"><i data-ico="locate-fixed"></i></button>
+        </div>
+        <div class="map-card">
+          <div><h2 id="map-name"></h2><p id="map-info"></p></div>
+          <div class="map-actions">
+            <button id="map-gps" class="btn-main"></button>
+            <button id="map-go" class="btn" hidden>Viajar ahí</button>
+          </div>
+        </div>
+      </section>
+      <section data-page="misiones" hidden>
+        <div class="page-head"><h2>Misiones</h2><span id="mission-count"></span></div>
+        <div id="mission-list" class="panel-list"></div>
+      </section>
+      <section data-page="ajustes" hidden>
+        <div class="page-head"><h2>Ajustes</h2></div>
+        <div class="set-row"><span>Gráficos</span><div class="seg"><button type="button" data-hud-quality="high">Alta</button><button type="button" data-hud-quality="medium">Media</button><button type="button" data-hud-quality="low">Rápida</button></div></div>
+        <div class="set-row"><span>Hora del día</span><div class="seg"><button type="button" data-hud-time="sunset">Atardecer</button><button type="button" data-hud-time="morning">Mañana</button><button type="button" data-hud-time="noon">Siesta</button><button type="button" data-hud-time="night">Noche</button></div></div>
+        <label class="set-row"><span>Volumen</span><input id="vol-range" type="range" min="0" max="1" step="0.05"></label>
+        <div class="set-row"><span>Radio</span><div class="seg" id="radio-seg"></div></div>
+        <label class="set-row"><span>Sensibilidad de la cámara</span><input id="sens-range" type="range" min="0.2" max="3" step="0.1"></label>
+        <div class="set-row"><span>Controles en pantalla</span><div class="seg"><button type="button" data-touch="1">Mostrar</button><button type="button" data-touch="0">Ocultar</button></div></div>
+        <div class="set-row"><span>Dirección táctil</span><div class="seg"><button type="button" data-steer="deslizar">Deslizar</button><button type="button" data-steer="flechas">Flechas</button></div></div>
+        <div class="set-actions">
+          <button id="btn-fullscreen" class="btn"><i data-ico="maximize"></i>Pantalla completa</button>
+          <button id="btn-restart" class="btn"><i data-ico="house"></i>Volver a casa</button>
+          <button id="btn-quit" class="btn"><i data-ico="log-out"></i>Guardar y salir</button>
+        </div>
+      </section>
+      <section data-page="controles" hidden>
+        <div class="page-head"><h2>Controles</h2></div>
+        <div id="controls-list" class="controls-list"></div>
+      </section>
+    </div>
+  </div>
+
   <!-- MISSION RESULT -->
   <div id="mission-modal" class="modal-back" hidden>
-    <div class="modal-card">
-      <div class="modal-eyebrow" id="res-eyebrow"></div>
+    <div class="modal-card" role="dialog" aria-labelledby="res-title">
       <h2 id="res-title"></h2>
+      <h3 id="res-eyebrow"></h3>
       <p id="res-text"></p>
       <div class="modal-stats" id="res-stats"></div>
       <div class="res-pay" id="res-pay"></div>
       <div class="modal-actions">
-        <button id="btn-free-roam" class="cta-btn">SEGUIR</button>
-        <button id="btn-replay-mission" class="pill">REJUGAR MISIÓN</button>
+        <button id="btn-free-roam" class="btn-main">Seguir</button>
+        <button id="btn-replay-mission" class="btn"></button>
       </div>
     </div>
   </div>
 
-  <!-- MISSIONS LIST / WORKSHOP -->
+  <!-- WORKSHOP -->
   <div id="panel" class="modal-back" hidden>
-    <div class="modal-card panel-card">
-      <div class="panel-head">
-        <h2 id="panel-title">MISIONES</h2>
+    <div class="modal-card panel-card" role="dialog" aria-labelledby="panel-title">
+      <div class="page-head">
+        <h2 id="panel-title"></h2>
         <b id="panel-money"></b>
-        <button id="panel-close" class="pill" aria-label="Cerrar">✕</button>
+        <button id="panel-close" class="icon-btn" aria-label="Cerrar"><i data-ico="x"></i></button>
       </div>
       <div id="panel-list" class="panel-list"></div>
     </div>
@@ -273,6 +244,6 @@
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
-  <script type="module" src="./js/main.js?v=12"></script>
+  <script type="module" src="./js/main.js?v=13"></script>
 </body>
 </html>

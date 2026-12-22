@@ -21,15 +21,12 @@ export class OnlineMenu {
     this.url = serverUrl();
     const saved = load();
     const invited = cleanRoom(new URLSearchParams(location.search).get("sala"));
-    this.multi = false;
+    this.invited = !!this.url && !!invited;
     this.color = Object.hasOwn(COLORS, saved.color) ? saved.color : "negro";
     if (!this.url) return;
-    $("online-row").hidden = false;
+    $("btn-cover-online").hidden = false;
     $("net-name").value = String(saved.name || "").slice(0, 16);
     $("net-room").value = invited;
-    document.querySelectorAll("[data-modo]").forEach((b) => {
-      b.addEventListener("click", () => this.setMulti(b.dataset.modo === "multi"));
-    });
     for (const [name, hex] of Object.entries(COLORS)) {
       const b = document.createElement("button");
       b.type = "button";
@@ -42,13 +39,6 @@ export class OnlineMenu {
       $("net-colors").append(b);
     }
     this.setColor(this.color);
-    this.setMulti(!!invited);
-  }
-
-  setMulti(on) {
-    this.multi = on;
-    $("online-fields").hidden = !on;
-    document.querySelectorAll("[data-modo]").forEach((b) => b.classList.toggle("active", (b.dataset.modo === "multi") === on));
   }
 
   setColor(name) {
@@ -59,9 +49,7 @@ export class OnlineMenu {
     });
   }
 
-  // null when playing alone
   choice() {
-    if (!this.multi) return null;
     const who = { name: $("net-name").value.trim(), room: cleanRoom($("net-room").value) || "salta", color: this.color };
     try {
       localStorage.setItem(KEY, JSON.stringify({ name: who.name, color: who.color }));
@@ -208,8 +196,7 @@ export class Online {
       $("chat-input").blur();
       return;
     }
-    $("quick-drawer").hidden = true;
-    if (document.pointerLockElement) document.exitPointerLock();
+    this.app.releaseMouse();
     if (write) $("chat-input").focus();
   }
 

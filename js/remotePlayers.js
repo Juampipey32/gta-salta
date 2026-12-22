@@ -30,10 +30,10 @@ function makeLabel(name, color) {
   c.width = 256;
   c.height = 48;
   const x = c.getContext("2d");
-  x.font = "700 26px 'Segoe UI', system-ui, sans-serif";
+  x.font = "750 27px Archivo, system-ui, sans-serif";
   const w = Math.min(248, x.measureText(name).width + 48);
   const left = 128 - w / 2;
-  x.fillStyle = "rgba(10,14,24,0.78)";
+  x.fillStyle = "rgba(28,21,18,0.84)";
   x.fillRect(left, 4, w, 40);
   x.fillStyle = "#" + new THREE.Color(COLORS[color] ?? 0).getHexString();
   x.strokeStyle = "#fff";
@@ -257,7 +257,7 @@ export class RemotePlayers {
       const l = RemotePlayers.latest(p);
       if (!l) continue;
       const a = l.inCar ? l.car : l.foot;
-      out.push({ x: a[0], z: a[2], label: [...p.name][0].toUpperCase() });
+      out.push({ x: a[0], z: a[2], name: p.name });
     }
     return out;
   }

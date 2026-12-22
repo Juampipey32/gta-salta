@@ -11,6 +11,10 @@ import { decodeBuildings } from "./cityBuildings.js";
 import { loadTrees } from "./trees.js";
 import { VehiclePhysics } from "./vehiclePhysics.js";
 import { TrafficManager } from "./traffic.js";
+import { Menu, bindCover, fillHints } from "./menu.js";
+import { shortName } from "./citymap.js";
+import { iconSvg } from "./icons.js";
+import { StreetSigns } from "./signs.js";
 import { Minimap } from "./minimap.js";
 import { GameAudio } from "./audio.js";
 import { createRouter, RouteGuide } from "./gps.js";
@@ -101,7 +105,9 @@ const QUALITY_SETTINGS = {
 };
 
 const isTouchDevice = () =>
-  "ontouchstart" in window || navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches;
+  window.matchMedia("(pointer: coarse)").matches ||
+  // a laptop with a touch screen also has a mouse: that one plays with the keyboard
+  (navigator.maxTouchPoints > 0 && !window.matchMedia("(any-pointer: fine)").matches);
 
 const SENS_KEY = "gta-salta-sensibilidad";
 const loadMouseSens = () => {
@@ -119,7 +125,22 @@ const safeStorage = () => {
     return null; // storage blocked: the game still runs, without saving
   }
 };
-const missionNumber = (def) => `MISIÓN ${String(MISSIONS.indexOf(def) + 1).padStart(2, "0")}`;
+// Choices kept between visits: { quality, volume }
+const SETTINGS_KEY = "gta-salta-ajustes";
+const loadSettings = () => {
+  try {
+    return JSON.parse(safeStorage()?.getItem(SETTINGS_KEY)) || {};
+  } catch {
+    return {};
+  }
+};
+const TIPS = [
+  "Los carteles verdes de las avenidas te dicen para dónde queda cada lugar",
+  "Cada esquina tiene su chapa azul con el nombre de la calle",
+  "En el mapa podés marcar cualquier calle y el GPS te lleva",
+  "Si chocás mucho, pasá por el taller de Reyes Católicos",
+  "Llegar antes de tiempo paga más; los golpes del 207 se descuentan",
+];
 
 class GameApp {
   constructor() {
@@ -127,7 +148,9 @@ class GameApp {
     this.audio = new GameAudio();
 
     this.timeKey = "sunset";
-    this.qualityKey = isTouchDevice() ? "medium" : "high";
+    this.settings = loadSettings();
+    this.qualityKey = QUALITY_SETTINGS[this.settings.quality] ? this.settings.quality : isTouchDevice() ? "medium" : "high";
+    if (typeof this.settings.volume === "number") this.audio.setVolume(this.settings.volume);
     this.touchEnabled = isTouchDevice();
 
     this.keys = new Set();
@@ -165,6 +188,7 @@ class GameApp {
   }
 
   bindMenuEvents() {
+    this.showCover = bindCover();
     document.querySelectorAll("[data-time]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.timeKey = btn.dataset.time;
@@ -176,6 +200,7 @@ class GameApp {
     document.querySelectorAll("[data-quality]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.qualityKey = btn.dataset.quality;
+        this.saveSettings({ quality: this.qualityKey });
         document.querySelectorAll("[data-quality]").forEach((b) => b.classList.toggle("active", b === btn));
         if (this.started) this.applyQuality(this.qualityKey);
       });
@@ -187,17 +212,22 @@ class GameApp {
     });
 
     $("btn-start").addEventListener("click", () => this.startGame());
+    $("cover-online").addEventListener("submit", (e) => {
+      e.preventDefault();
+      this.startGame(this.onlineMenu.choice());
+    });
+    if (this.onlineMenu.invited) this.showCover("online");
 
     if (this.progress.exists) {
       const done = Object.keys(this.progress.data.done).length;
-      $("btn-start").textContent = "CONTINUAR ▶";
-      $("save-info").textContent = `Partida guardada · ${pesos(this.progress.money)} · ${done}/${MISSIONS.length} misiones`;
-      $("save-row").hidden = false;
+      $("start-label").textContent = "Continuar";
+      $("save-info").textContent = `${pesos(this.progress.money)}, ${done} de ${MISSIONS.length} misiones`;
       const btn = $("btn-new-game");
+      btn.hidden = false;
       btn.addEventListener("click", () => {
         if (!btn.dataset.sure) {
           btn.dataset.sure = "1";
-          btn.textContent = "¿Borrar la guardada? Tocá otra vez";
+          btn.lastElementChild.textContent = "¿Borrar la partida? Tocá otra vez";
           return;
         }
         this.progress.reset();
@@ -206,12 +236,29 @@ class GameApp {
     }
   }
 
-  async startGame() {
-    if (this.started) return;
+  saveSettings(change) {
+    Object.assign(this.settings, change);
+    try {
+      safeStorage()?.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      /* storage full or blocked */
+    }
+  }
+
+  loadStep(text, percent) {
+    $("loading-text").textContent = text;
+    $("loading-bar").style.width = percent + "%";
+  }
+
+  // who: { name, room, color } to play with others
+  async startGame(who = null) {
+    if (this.started || this.starting) return;
+    this.starting = true;
     this.audio.init();
-    $("title-screen").classList.add("fade-out");
+    $("title-screen").classList.add("loading");
+    $("loading-tip").textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
     $("loading-overlay").hidden = false;
-    $("loading-text").textContent = "Cargando mapa real de Salta Capital (OSRM + OSM)...";
+    this.loadStep("Abriendo el mapa de Salta", 12);
 
     try {
       // Google's buildings are optional: without them the streets get invented row houses
@@ -224,8 +271,13 @@ class GameApp {
       this.worldData = await resp.json();
       this.cityData = await cityLoad;
 
-      $("loading-text").textContent = "Construyendo más de 90.000 edificios y el Peugeot 207...";
-      await new Promise((r) => setTimeout(r, 40));
+      // the signs are painted once: their letters have to be here first
+      await Promise.race([
+        Promise.all(["800 condensed 40px Archivo", "750 20px Archivo"].map((f) => document.fonts.load(f))).catch(() => {}),
+        new Promise((r) => setTimeout(r, 4000)),
+      ]);
+      this.loadStep("Levantando más de 90.000 edificios", 60);
+      await new Promise((r) => setTimeout(r, 80));
 
       this.initThree();
       this.bindGameplayEvents();
@@ -233,7 +285,6 @@ class GameApp {
       this.applyQuality(this.qualityKey);
       this.syncTouchVisibility();
       this.beginPlay();
-      const who = this.onlineMenu.choice();
       if (who) this.online = new Online(this, this.onlineMenu.url, who);
 
       this.started = true;
@@ -244,7 +295,9 @@ class GameApp {
       this.lastTime = performance.now();
       requestAnimationFrame((t) => this.loop(t));
     } catch (err) {
-      $("loading-text").textContent = "Error al cargar el mundo: " + err.message;
+      this.starting = false;
+      $("loading-text").textContent = "No se pudo abrir la ciudad. Revisá la conexión y recargá la página";
+      $("loading-tip").textContent = err.message;
       console.error(err);
     }
   }
@@ -320,6 +373,7 @@ class GameApp {
       centro: this.worldData.anchors?.centro,
       quality: this.qualityKey,
     });
+    this.signs = new StreetSigns({ scene: this.scene, renderer: this.renderer, world: this.world, graph: this.traffic.graph });
     this.minimap = new Minimap($("minimap-canvas"), this.worldData);
 
     // Missions, GPS and the markers on the street
@@ -435,6 +489,7 @@ class GameApp {
     this.postfx.applyGrade(key);
     this.sky.applyPreset(key, p.sunPos);
     this.world.setNightFactor(p.nightFactor);
+    this.signs.setNightFactor(p.nightFactor);
     this.peugeot.setLights(p.lightsOn);
     this.traffic?.fleet?.setNight(!!p.lightsOn);
 
@@ -509,7 +564,15 @@ class GameApp {
     $("touch-controls").hidden = !this.touchEnabled;
     $("touch-drive").hidden = !this.inCar;
     $("touch-foot").hidden = this.inCar;
-    $("desktop-hints").hidden = this.touchEnabled;
+    document.body.classList.toggle("touch", this.touchEnabled);
+    $("cluster").hidden = !this.inCar;
+    const hints = $("desktop-hints");
+    hints.hidden = this.touchEnabled;
+    if (this.touchEnabled) return;
+    fillHints(this.inCar);
+    hints.classList.remove("off");
+    clearTimeout(this.hintTimer);
+    this.hintTimer = setTimeout(() => hints.classList.add("off"), 12000);
   }
 
   // Puts the player on foot next to the 207 at Los Azahares 69
@@ -551,13 +614,13 @@ class GameApp {
     this.goHome();
     if (!this.progress.isDone("cosalta")) {
       this.startMission(MISSIONS[0]);
-      this.showToast("Salís de Los Azahares 69 · Subite al Peugeot 207 [F]", 4200);
+      this.showToast("Salís de Los Azahares 69. El 207 está en la puerta", 4200);
       return;
     }
     const p = this.progress.data.pos;
     if (p) this.putInCar(p.x, p.z, p.yaw);
     this.refreshNav();
-    this.showToast("Bienvenido de nuevo · Buscá un marcador dorado o abrí Misiones", 4800);
+    this.showToast("Buscá un marcador amarillo o elegí una misión en el menú", 4800);
   }
 
   saveGame() {
@@ -599,27 +662,27 @@ class GameApp {
     if (step) {
       const p = step.pos;
       this.guide.setTarget(p.x, p.z);
-      marks.push({ x: p.x, z: p.z, radius: step.foot ? 2 : step.pass ? 8 : 4.8, color: step.foot ? 0x38d996 : 0xffc83d });
-      this.pins.push({ x: p.x, z: p.z, label: "★", bg: "#ffcb36" });
+      marks.push({ x: p.x, z: p.z, radius: step.foot ? 2 : step.pass ? 8 : 4.8, color: 0xffc629, icon: step.foot ? "footprints" : step.pass ? "flag" : "star" });
+      this.pins.push({ x: p.x, z: p.z, icon: "star", bg: "#ffc629", fg: "#1c1512", edge: true });
     } else {
       for (const m of mm.available()) {
         if (this.progress.isDone(m.id)) continue;
         const p = mm.starts.get(m.id);
-        marks.push({ x: p.x, z: p.z, radius: 4, color: 0xffc83d });
-        this.pins.push({ x: p.x, z: p.z, label: "M", bg: "#ffcb36" });
+        marks.push({ x: p.x, z: p.z, radius: 4, color: 0xffc629, icon: "flag" });
+        this.pins.push({ x: p.x, z: p.z, icon: "flag", bg: "#ffc629", fg: "#1c1512", edge: true });
       }
       const w = this.waypoint;
       if (w) {
         this.guide.setTarget(w.x, w.z);
         if (!marks.some((k) => k.x === w.x && k.z === w.z)) {
-          marks.push({ x: w.x, z: w.z, radius: 4, color: 0xffc83d });
-          this.pins.push({ x: w.x, z: w.z, label: "★", bg: "#ffcb36" });
+          marks.push({ x: w.x, z: w.z, radius: 4, color: w.id ? 0xffc629 : 0x35e08a, icon: w.id ? "flag" : "map-pin" });
+          this.pins.push({ x: w.x, z: w.z, icon: "map-pin", bg: "#35e08a", fg: "#1c1512", edge: true });
         }
       } else this.guide.clear();
     }
     const t = mm.taller;
-    marks.push({ x: t.x, z: t.z, radius: 3.4, color: 0x36b6ff, height: 12 });
-    this.pins.unshift({ x: t.x, z: t.z, label: "T", bg: "#36b6ff", fg: "#04121c" });
+    marks.push({ x: t.x, z: t.z, radius: 3.4, color: 0x3f7be0, height: 12, icon: "wrench" });
+    this.pins.unshift({ x: t.x, z: t.z, icon: "wrench", bg: "#17479e", fg: "#fffaf0", edge: true });
     this.markers.set(marks);
   }
 
@@ -629,7 +692,7 @@ class GameApp {
     if (!this.missions.active && !this.paused) {
       const near = (p, r) => Math.hypot(px - p.x, pz - p.z) < r;
       if (this.inCar && near(this.missions.taller, 6)) {
-        next = { key: "taller", text: `Entrar al ${TALLER.name}`, run: () => this.openPanel("taller") };
+        next = { key: "taller", text: `Entrar al ${TALLER.name}`, run: () => this.openWorkshop() };
       } else {
         for (const m of this.missions.available()) {
           if (this.progress.isDone(m.id) && this.waypoint?.id !== m.id) continue;
@@ -645,7 +708,7 @@ class GameApp {
     const el = $("hud-prompt");
     el.hidden = !next;
     if (next) {
-      el.innerHTML = this.touchEnabled ? "" : "<b>E</b> · ";
+      el.innerHTML = this.touchEnabled ? "" : "<kbd>E</kbd>";
       el.append(next.text);
     }
   }
@@ -663,18 +726,42 @@ class GameApp {
     this.keys.clear();
     this.touch.reset();
     if (on) {
-      if (document.pointerLockElement) document.exitPointerLock();
+      this.releaseMouse();
       this.audio.updateVehicle(false, 0, 0, 0);
-      $("quick-drawer").hidden = true;
+      this.online?.togglePanel(false);
     }
   }
 
-  openPanel(kind) {
-    if (!$("mission-modal").hidden) return;
+  // Letting the mouse go on purpose, not because the player pressed Esc
+  releaseMouse() {
+    if (!document.pointerLockElement) return;
+    this.releasing = true;
+    document.exitPointerLock();
+  }
+
+  setMouseSens(v) {
+    this.mouseSens = v;
+    try {
+      safeStorage()?.setItem(SENS_KEY, String(v));
+    } catch {
+      /* storage blocked */
+    }
+  }
+
+  // { id: mission or undefined, x, z, name }, or null
+  setWaypoint(w) {
+    this.waypoint = w;
+    this.refreshNav();
+  }
+
+  openMenu(tab) {
+    if (this.started && !this.paused) this.menu.open(tab);
+  }
+
+  openWorkshop() {
     this.setPaused(true);
-    this.panelKind = kind;
     $("panel").hidden = false;
-    this.renderPanel();
+    this.renderWorkshop();
   }
 
   closePanel() {
@@ -682,13 +769,27 @@ class GameApp {
     this.setPaused(false);
   }
 
-  renderPanel() {
-    const list = $("panel-list");
-    list.replaceChildren();
+  renderWorkshop() {
+    $("panel-title").textContent = TALLER.name;
     $("panel-money").textContent = pesos(this.progress.money);
-    const item = ({ title, desc, note, btn, run, locked, disabled }) => {
+    this.fillWorkshop(this.itemsIn($("panel-list")));
+  }
+
+  renderMissions() {
+    const done = MISSIONS.filter((m) => this.progress.isDone(m.id)).length;
+    $("mission-count").textContent = `${done} de ${MISSIONS.length} cumplidas`;
+    this.fillMissions(this.itemsIn($("mission-list")));
+  }
+
+  // Empties the list and gives back a function that adds rows: { icon, title, desc, note, kind, btns: [[text, run, disabled]] }
+  itemsIn(list) {
+    list.replaceChildren();
+    return ({ icon, title, desc, note, kind = "", btns = [] }) => {
       const row = document.createElement("div");
-      row.className = "panel-item" + (locked ? " locked" : "");
+      row.className = "panel-item " + kind;
+      const pic = document.createElement("i");
+      pic.innerHTML = iconSvg(icon);
+      row.append(pic);
       const info = document.createElement("div");
       for (const [tag, text] of [["h3", title], ["p", desc], ["small", note]]) {
         if (!text) continue;
@@ -697,49 +798,59 @@ class GameApp {
         info.append(el);
       }
       row.append(info);
-      if (btn) {
+      const actions = document.createElement("div");
+      actions.className = "item-actions";
+      btns.forEach(([text, run, disabled], i) => {
         const b = document.createElement("button");
-        b.className = "pill";
-        b.textContent = btn;
+        b.className = i ? "btn" : "btn-main";
+        b.textContent = text;
         b.disabled = !!disabled;
         b.addEventListener("click", run);
-        row.append(b);
-      }
+        actions.append(b);
+      });
+      row.append(actions);
       list.append(row);
     };
-    if (this.panelKind === "taller") this.fillWorkshop(item);
-    else this.fillMissions(item);
   }
 
   fillMissions(item) {
-    $("panel-title").textContent = "MISIONES";
     const mm = this.missions;
     if (mm.active) {
       item({
-        title: `En curso: ${mm.active.def.title}`,
+        kind: "now",
+        icon: "navigation",
+        title: mm.active.def.title,
         desc: mm.step.text,
-        btn: "Abandonar",
-        run: () => {
-          mm.cancel();
-          this.refreshNav();
-          this.closePanel();
-          this.showToast("Misión abandonada", 2400);
-        },
+        note: "En curso",
+        btns: [
+          !mm.active.def.ride && ["Empezar de nuevo", () => {
+            const def = mm.active.def;
+            this.menu.close();
+            this.retryMission(def);
+          }],
+          ["Abandonar", () => {
+            mm.cancel();
+            this.refreshNav();
+            this.menu.close();
+            this.showToast("Misión abandonada", 2400);
+          }],
+        ].filter(Boolean),
       });
     } else if (mm.ridesUnlocked) {
       item({
         title: "Remís libre",
         desc: "Viajes al azar por la ciudad. Pagan según la distancia.",
+        icon: "car-front",
         note: `${this.progress.data.rides} viajes hechos`,
-        btn: "Trabajar",
-        run: () => {
-          this.closePanel();
+        btns: [["Trabajar", () => {
+          this.menu.close();
           const p = this.inCar ? this.carPhys : this.player;
           this.startMission(makeRide(p.x, p.z));
-        },
+        }]],
       });
     }
     for (const m of MISSIONS) {
+      if (m === mm.active?.def) continue;
       const open = mm.isUnlocked(m);
       const rec = this.progress.data.done[m.id];
       const needs = (m.needs || [])
@@ -747,26 +858,26 @@ class GameApp {
         .map((id) => MISSIONS.find((x) => x.id === id).title);
       let note = `Paga ${pesos(m.pay)}`;
       if (!open) note = `Primero: ${needs.join(" y ")}`;
-      else if (rec) note = `Mejor tiempo ${clock(rec.best)} · repetirla paga ${pesos(m.pay / 2)}`;
+      else if (rec) note = `Tu mejor tiempo: ${clock(rec.best)}. Repetirla paga ${pesos(m.pay / 2)}`;
       item({
-        title: `${rec ? "✔ " : ""}${m.title}`,
+        kind: open ? (rec ? "done" : "") : "locked",
+        icon: open ? (rec ? "check" : "flag") : "lock",
+        title: m.title,
         desc: m.desc,
         note,
-        locked: !open,
-        btn: open && !mm.active ? "Marcar en GPS" : null,
-        run: () => {
-          const s = mm.starts.get(m.id);
-          this.waypoint = { id: m.id, x: s.x, z: s.z };
-          this.refreshNav();
-          this.closePanel();
-          this.showToast(`GPS: «${m.title}»`, 2600);
-        },
+        btns: open && !mm.active
+          ? [["Marcar en el GPS", () => {
+              const s = mm.starts.get(m.id);
+              this.setWaypoint({ id: m.id, x: s.x, z: s.z, name: m.title });
+              this.menu.close();
+              this.showToast(`GPS marcado: ${m.title}`, 2600);
+            }]]
+          : [],
       });
     }
   }
 
   fillWorkshop(item) {
-    $("panel-title").textContent = TALLER.name.toUpperCase();
     const pr = this.progress;
     const health = this.carPhys.health;
     const perPoint = pr.repairCost(99);
@@ -778,23 +889,22 @@ class GameApp {
       this.carPhys.tune = pr.tuning();
       this.audio.playStep();
       this.saveGame();
-      this.renderPanel();
+      this.renderWorkshop();
       this.showToast(text, 2200);
     };
     let note = pesos(full);
     if (full === 0) note = "No tiene nada";
-    else if (points > 0 && cost < full) note = `Completo ${pesos(full)} · te alcanza para ${points} puntos`;
+    else if (points > 0 && cost < full) note = `Completo sale ${pesos(full)}. Te alcanza para ${points} puntos`;
     item({
       title: "Chapa y mecánica",
       desc: `El 207 está al ${Math.round(health)}%`,
+      icon: "wrench",
       note,
-      btn: full === 0 ? "Impecable" : points > 0 ? `Arreglar ${pesos(cost)}` : "No te alcanza",
-      disabled: points <= 0,
-      run: () => {
+      btns: [[full === 0 ? "Impecable" : points > 0 ? `Arreglar por ${pesos(cost)}` : "No te alcanza", () => {
         pr.addMoney(-cost);
         this.carPhys.health = Math.min(100, health + points);
         done(`El 207 quedó al ${Math.round(this.carPhys.health)}%`);
-      },
+      }, points <= 0]],
     });
     for (const [key, u] of Object.entries(UPGRADES)) {
       const price = pr.upgradePrice(key);
@@ -802,11 +912,10 @@ class GameApp {
         title: u.name,
         desc: u.desc,
         note: `Nivel ${pr.data.upgrades[key]} de ${u.prices.length}`,
-        btn: price == null ? "Al máximo" : `Comprar ${pesos(price)}`,
-        disabled: price == null || price > pr.money,
-        run: () => {
+        icon: "plus",
+        btns: [[price == null ? "Al máximo" : `Comprar por ${pesos(price)}`, () => {
           if (pr.buyUpgrade(key)) done(`${u.name}: instalado`);
-        },
+        }, price == null || price > pr.money]],
       });
     }
   }
@@ -832,17 +941,18 @@ class GameApp {
     if (r.ok) this.audio.playMissionComplete();
     this.setPaused(true);
     this.resultDef = r.def;
-    $("res-eyebrow").textContent = `${missionNumber(r.def)} · ${r.def.title}`;
-    $("res-title").textContent = r.ok ? "¡MISIÓN CUMPLIDA!" : "MISIÓN FALLIDA";
+    $("res-eyebrow").textContent = r.def.title;
+    $("mission-modal").classList.toggle("failed", !r.ok);
+    $("res-title").textContent = r.ok ? "Misión cumplida" : "Misión fallida";
     $("res-text").textContent = r.ok ? r.def.end : r.reason;
     $("res-stats").hidden = !r.ok;
     $("res-pay").hidden = !r.ok;
     if (r.ok) {
       const stat = (k, v) => `<div><small>${k}</small><b>${v}</b></div>`;
       $("res-stats").innerHTML =
-        stat(r.record ? "TIEMPO · RÉCORD" : "TIEMPO", clock(r.elapsed)) +
-        stat("ESTADO 207", `${Math.round(r.health)}%`) +
-        stat("VEL. MÁX", `${Math.round(r.topSpeed)} km/h`);
+        stat(r.record ? "Tiempo récord" : "Tiempo", clock(r.elapsed)) +
+        stat("Estado del 207", `${Math.round(r.health)}%`) +
+        stat("Velocidad máxima", `${Math.round(r.topSpeed)} km/h`);
       const line = (k, v, cls = "") => `<div class="${cls}"><span>${k}</span><span>${v}</span></div>`;
       $("res-pay").innerHTML =
         line("Pago", pesos(r.base)) +
@@ -851,7 +961,7 @@ class GameApp {
         line("Cobrás", pesos(r.total), "total") +
         (r.unlocked.length ? line("Se abre", r.unlocked.map((m) => m.title).join(", ")) : "");
     }
-    $("btn-replay-mission").textContent = r.ok ? "REJUGAR MISIÓN" : "REINTENTAR";
+    $("btn-replay-mission").textContent = r.ok ? "Jugarla de nuevo" : "Reintentar";
     $("mission-modal").hidden = false;
   }
 
@@ -893,10 +1003,10 @@ class GameApp {
         const a = this.missions.active;
         if (a?.def.id === "cosalta" && !a.seen.has("en marcha")) {
           a.seen.add("en marcha");
-          this.showToast("¡En marcha! Seguí la ruta GPS violeta hasta Cosalta", 3800);
+          this.showToast("Seguí las flechas verdes del GPS hasta Cosalta", 3800);
         }
       } else {
-        this.showToast("Acercate al Peugeot 207 negro (punto celeste en el mapa)", 2500);
+        this.showToast("Acercate al 207: es el auto del mapa redondo", 2500);
       }
     }
     this.syncTouchVisibility();
@@ -907,7 +1017,6 @@ class GameApp {
     if (!lm) return;
     if (this.missions.active) {
       this.showToast("En misión no hay viaje rápido: hay que manejar", 2600);
-      $("quick-drawer").hidden = true;
       return;
     }
     if (!this.inCar) {
@@ -919,13 +1028,13 @@ class GameApp {
     this.carPhys.resetPose(lm.x, lm.z, lm.yaw);
     this.camOrbitYaw = 0;
     const labels = {
-      home: "Los Azahares 69 · Tres Cerritos",
+      home: "Los Azahares 69, Tres Cerritos",
       guemes: "Monumento al Gral. Güemes",
       centro: "Centro de Salta Capital",
-      cosalta: "Acceso Cosalta · Los Lanceros 1450",
+      cosalta: "Cosalta, Los Lanceros 1450",
     };
-    this.showToast("Zona: " + (labels[landmarkKey] || landmarkKey), 3000);
-    $("quick-drawer").hidden = true;
+    this.showToast(labels[landmarkKey] || landmarkKey, 3000);
+    if (this.waypoint) this.refreshNav();
   }
 
   unstuckCar() {
@@ -947,6 +1056,17 @@ class GameApp {
     if (this.inCar) this.online?.honk();
   }
 
+  // Back to the front door; a mission that starts there starts again
+  restart() {
+    const def = this.missions.active?.def;
+    if (def?.start === "home") this.retryMission(def);
+    else {
+      this.missions.cancel();
+      this.goHome();
+      this.refreshNav();
+    }
+  }
+
   // The 207 hit another car
   crash(speed) {
     this.shake = Math.min(0.65, speed * 0.032);
@@ -963,6 +1083,7 @@ class GameApp {
   }
 
   bindGameplayEvents() {
+    this.menu = new Menu(this);
     window.addEventListener("resize", () => {
       if (!this.renderer) return;
       this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -980,7 +1101,13 @@ class GameApp {
       if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
       if (GAME_KEYS.has(code)) e.preventDefault();
       if (this.paused) {
-        if (!e.repeat && (code === "KeyM" || code === "Escape") && !$("panel").hidden) this.closePanel();
+        if (e.repeat) return;
+        const same = { KeyM: "misiones", KeyN: "mapa", Escape: this.menu.tab }[code];
+        if (this.menu.isOpen) {
+          // the Esc that freed the mouse is the one that opened the menu
+          if (same === this.menu.tab && performance.now() - this.menu.openedAt > 250) this.menu.close();
+          else if (same) this.menu.show(same);
+        } else if (code === "Escape" && !$("panel").hidden) this.closePanel();
         return;
       }
       this.keys.add(code);
@@ -988,10 +1115,15 @@ class GameApp {
 
       if (code === "KeyF") this.toggleVehicle();
       else if (code === "KeyE") this.usePrompt();
-      else if (code === "KeyM") this.openPanel("misiones");
+      else if (code === "KeyM") this.openMenu("misiones");
+      else if (code === "KeyN") this.openMenu("mapa");
+      else if (code === "Escape") {
+        if (!$("online-panel").hidden) this.online?.togglePanel(false);
+        else this.openMenu();
+      }
       else if (code === "KeyC") {
         this.camMode = (this.camMode + 1) % 3;
-        const names = ["Cámara Persecución", "Cámara Lejana", "Cámara Capot"];
+        const names = ["Cámara cerca", "Cámara lejos", "Cámara en el capot"];
         this.showToast(names[this.camMode], 1500);
       } else if (code === "KeyL") {
         const on = !this.peugeot.getLights();
@@ -1001,7 +1133,6 @@ class GameApp {
         this.honk();
       } else if (code === "KeyQ") {
         const st = this.audio.cycleRadio();
-        $("radio-label").textContent = st;
         this.showToast("Radio: " + st, 1800);
       } else if (code === "KeyT") {
         const order = ["sunset", "morning", "noon", "night"];
@@ -1081,93 +1212,19 @@ class GameApp {
     window.addEventListener("pointercancel", endDrag);
     let lockHintShown = false;
     document.addEventListener("pointerlockchange", () => {
+      if (!locked()) {
+        // Esc frees the mouse without telling the page: that is asking for the menu
+        if (!this.releasing && document.hasFocus()) this.openMenu();
+        this.releasing = false;
+      }
       if (locked() && !lockHintShown) {
         lockHintShown = true;
-        this.showToast("Mové el mouse para mirar · Esc para soltarlo", 2600);
+        this.showToast("Mové el mouse para mirar. Con Esc lo soltás y abrís el menú", 2600);
       }
     });
 
-    // Mouse sensitivity slider (saved in this browser)
-    const sens = $("sens-range");
-    if (sens) {
-      const label = $("sens-value");
-      sens.value = String(this.mouseSens);
-      label.textContent = this.mouseSens.toFixed(1);
-      sens.addEventListener("input", () => {
-        this.mouseSens = parseFloat(sens.value);
-        label.textContent = this.mouseSens.toFixed(1);
-        localStorage.setItem(SENS_KEY, String(this.mouseSens));
-      });
-      sens.addEventListener("change", () => sens.blur());
-    }
-
-    // HUD Buttons
-    $("btn-menu-toggle").addEventListener("click", () => {
-      this.online?.togglePanel(false);
-      $("quick-drawer").hidden = !$("quick-drawer").hidden;
-    });
-    $("btn-mute").addEventListener("click", () => {
-      const m = !this.audio.muted;
-      this.audio.setMuted(m);
-      $("btn-mute").textContent = m ? "🔇" : "🔊";
-    });
-    $("btn-radio").addEventListener("click", () => {
-      const st = this.audio.cycleRadio();
-      $("radio-label").textContent = st;
-      this.showToast("Radio: " + st, 1800);
-    });
-
-    // Quick drawer controls
-    document.querySelectorAll("[data-tp]").forEach((btn) => {
-      btn.addEventListener("click", () => this.teleportTo(btn.dataset.tp));
-    });
-    document.querySelectorAll("[data-hud-time]").forEach((btn) => {
-      btn.addEventListener("click", () => this.applyTimeOfDay(btn.dataset.hudTime));
-    });
-    document.querySelectorAll("[data-hud-quality]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        this.autoQuality.on = false;
-        this.applyQuality(btn.dataset.hudQuality);
-      });
-    });
-    $("btn-toggle-touch").addEventListener("click", () => {
-      this.touchEnabled = !this.touchEnabled;
-      this.syncTouchVisibility();
-    });
-    const steerBtn = $("btn-steer-mode");
-    const steerLabel = () => (steerBtn.textContent = `Dirección: ${this.touch.steerMode}`);
-    steerLabel();
-    steerBtn.addEventListener("click", () => {
-      this.touch.setSteerMode(this.touch.steerMode === "deslizar" ? "flechas" : "deslizar");
-      steerLabel();
-    });
-    // iPhone has no full screen for pages: there the button stays hidden
-    const full = $("btn-fullscreen");
-    full.hidden = !document.fullscreenEnabled;
-    full.addEventListener("click", async () => {
-      $("quick-drawer").hidden = true;
-      try {
-        if (document.fullscreenElement) await document.exitFullscreen();
-        else {
-          await document.documentElement.requestFullscreen({ navigationUI: "hide" });
-          if (this.touchEnabled) await screen.orientation?.lock?.("landscape");
-        }
-      } catch {
-        /* not every phone lets a page turn the screen */
-      }
-    });
-    $("btn-restart").addEventListener("click", () => {
-      $("quick-drawer").hidden = true;
-      const def = this.missions.active?.def;
-      if (def?.start === "home") this.retryMission(def);
-      else {
-        this.missions.cancel();
-        this.goHome();
-        this.refreshNav();
-      }
-    });
-
-    $("btn-missions").addEventListener("click", () => this.openPanel("misiones"));
+    $("btn-menu-toggle").addEventListener("click", () => this.openMenu());
+    $("btn-map").addEventListener("click", () => this.openMenu("mapa"));
     $("panel-close").addEventListener("click", () => this.closePanel());
     $("hud-prompt").addEventListener("click", () => this.usePrompt());
     $("btn-free-roam").addEventListener("click", () => this.closeResult());
@@ -1425,11 +1482,17 @@ class GameApp {
       this.progress.addMoney(-fee);
       this.carPhys.health = 40;
       this.saveGame();
-      this.showToast(`Grúa y arreglo a las apuradas: ${pesos(fee)}. Pasá por el taller (T en el mapa)`, 4600);
+      this.showToast(`Grúa y arreglo a las apuradas: ${pesos(fee)}. Pasá por el taller, la llave azul del mapa`, 4600);
     }
 
     // Arrived at the place marked on the GPS: the marker stays, the line goes away
-    if (this.waypoint && !mm.active && Math.hypot(px - this.waypoint.x, pz - this.waypoint.z) < 7) this.guide.clear();
+    if (this.waypoint && !mm.active && Math.hypot(px - this.waypoint.x, pz - this.waypoint.z) < 7) {
+      if (this.waypoint.id) this.guide.clear();
+      else {
+        this.setWaypoint(null);
+        this.showToast("Llegaste", 2200);
+      }
+    }
     this.guide.update(px, pz, timeSec);
     this.markers.update(timeSec, this.guide, this.camera.position);
     this.updatePrompt(px, pz);
@@ -1441,30 +1504,42 @@ class GameApp {
     const a = mm.active;
     const hasRoute = !!this.guide.target;
     const distM = this.guide.remaining;
-    $("hud-tag").textContent = a ? (a.def.ride ? "REMÍS" : missionNumber(a.def)) : hasRoute ? "GPS" : "LIBRE";
+    $("hud-tag").textContent = a ? a.def.title : hasRoute ? "GPS" : "Paseo libre";
     $("hud-timer").hidden = !a?.timed;
     if (a?.timed) {
       $("hud-timer").textContent = clock(a.timeLeft);
       $("hud-timer").classList.toggle("low", a.timeLeft < 20);
     }
     $("hud-dist").hidden = !hasRoute;
-    $("hud-dist").textContent = distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${Math.round(distM)} m`;
-    $("hud-street").textContent = stInfo.name;
-    $("hud-money").textContent = pesos(this.progress.money);
+    $("hud-dist").textContent = distM >= 1000 ? `${(distM / 1000).toFixed(1).replace(".", ",")} km` : `${Math.round(distM)} m`;
+    $("hud-street").textContent = shortName(stInfo.name);
+    const money = pesos(this.progress.money);
+    const purse = $("hud-money");
+    if (purse.textContent !== money) {
+      purse.classList.toggle("gain", this.shownMoney !== undefined && this.progress.money > this.shownMoney);
+      clearTimeout(this.moneyTimer);
+      this.moneyTimer = setTimeout(() => purse.classList.remove("gain"), 2500);
+      this.shownMoney = this.progress.money;
+      purse.textContent = money;
+    }
     $("hud-objective").textContent =
-      !a && hasRoute ? `Andá a «${MISSIONS.find((m) => m.id === this.waypoint.id).title}»` : mm.objective(ctx);
+      !a && hasRoute ? this.waypoint.name : mm.objective(ctx);
 
     const kmh = this.inCar ? Math.round(Math.abs(this.carPhys.speed) * 3.6) : Math.round(this.player.speed * 3.6);
-    $("hud-speed").textContent = String(kmh);
-    $("hud-gear").textContent = !this.inCar
-      ? "PIE"
-      : this.carPhys.speed < -0.5
+    if (kmh !== this.shownKmh) {
+      this.shownKmh = kmh;
+      $("hud-speed").textContent = String(kmh);
+      $("dial-fill").style.strokeDasharray = `${Math.min(100, kmh / 1.8)} 200`;
+    }
+    $("hud-gear").textContent = this.carPhys.speed < -0.5
       ? "R"
       : kmh < 2
       ? "N"
       : String(Math.min(5, Math.max(1, Math.ceil(kmh / 28))));
 
     $("hud-health-fill").style.width = `${Math.round(this.carPhys.health)}%`;
+    $("cluster").classList.toggle("hurt", this.carPhys.health < 60);
+    $("cluster").classList.toggle("broken", this.carPhys.health < 25);
   }
 
   // First thing to give when the frame rate falls: the inner resolution of the 3D picture, in
@@ -1551,7 +1626,7 @@ class GameApp {
       this.applyQuality(next);
       document.querySelectorAll("[data-quality]").forEach((b) => b.classList.toggle("active", b.dataset.quality === next));
       const name = next === "high" ? "Alta" : next === "medium" ? "Media" : "Rápida";
-      this.showToast(down ? `Bajé la calidad a ${name} para que vaya fluido (podés cambiarla en el menú)` : `Subí la calidad a ${name}, va fluido`, 3600);
+      this.showToast(down ? `Bajé la calidad a ${name} para que vaya fluido (se cambia en Ajustes)` : `Subí la calidad a ${name}, va fluido`, 3600);
       aq.t0 = now + 3000;
     }
   }
@@ -1615,6 +1690,7 @@ class GameApp {
     this.traffic.update(dt, px, pz, this.carPhys, this.inCar, (impactSpd) => this.crash(impactSpd));
     const tSec = now / 1000;
     this.world.update(tSec, px, pz);
+    this.signs.update(px, pz);
     this.trees?.update(dt, px, pz);
     this.updateSmoke(dt);
     this.online?.update(dt);

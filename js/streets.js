@@ -585,6 +585,7 @@ export function buildStreets({ scene, roads, getHeightAt, asphaltMap, routeLamps
       lamps: lamps.length,
       meshes: swMeshes.length + curbMeshes.length + patchMeshes.length + zebraMeshes.length + poolMeshes.length,
     },
+    lamps,
     walkOffsetAt,
     setNightFactor(f) {
       headMat.emissiveIntensity = 0.2 + f * 3.2;

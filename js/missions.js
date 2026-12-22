@@ -21,12 +21,12 @@ export const MISSIONS = [
     timeRate: 60,
     late: "half", // the first one can't be lost on time: being late only pays less
     streets: [
-      ["Reyes Católicos", "Bajando por Av. Reyes Católicos · Tres Cerritos"],
-      ["Bicentenario", "Av. del Bicentenario · Monumento a Güemes a tu izquierda"],
-      ["Paraguay", "Av. Paraguay · Recta final hacia Cosalta"],
-      ["Los Lanceros", "¡Llegando! Estacioná en el marcador dorado de Cosalta"],
+      ["Reyes Católicos", "Bajando por Av. Reyes Católicos"],
+      ["Bicentenario", "Av. del Bicentenario. A tu izquierda, el Monumento a Güemes"],
+      ["Paraguay", "Av. Paraguay: recta final hacia Cosalta"],
+      ["Los Lanceros", "¡Llegando! Estacioná en el marcador amarillo"],
     ],
-    steps: [{ at: "cosalta", label: "Cosalta", text: "Manejá hasta Cosalta · Los Lanceros 1450", pace: 15, extra: 20 }],
+    steps: [{ at: "cosalta", label: "Cosalta", text: "Manejá hasta Cosalta, Los Lanceros 1450", pace: 15, extra: 20 }],
     end: "Llegaste al laburo en tu Peugeot 207 negro.",
   },
   {
@@ -91,11 +91,11 @@ export const MISSIONS = [
     time: "night",
     intro: "«Una vuelta, sin frenar y sin llorar. ¡Dale gas!»",
     steps: [
-      { at: [524, -456], pass: true, label: "1", text: "Punto 1 de 5 · Monumento a Güemes", pace: 14, extra: 12 },
-      { at: [526, 529], pass: true, label: "2", text: "Punto 2 de 5 · Av. Hipólito Yrigoyen", pace: 14, extra: 4 },
-      { at: [-643, 394], pass: true, label: "3", text: "Punto 3 de 5 · Av. San Martín", pace: 14, extra: 4 },
-      { at: [-627, -1060], pass: true, label: "4", text: "Punto 4 de 5 · Av. Entre Ríos", pace: 14, extra: 4 },
-      { at: [384, -1680], pass: true, label: "Meta", text: "¡A la meta! · Av. del Bicentenario", pace: 14, extra: 4 },
+      { at: [524, -456], pass: true, label: "1", text: "Punto 1 de 5: Monumento a Güemes", pace: 14, extra: 12 },
+      { at: [526, 529], pass: true, label: "2", text: "Punto 2 de 5: Av. Hipólito Yrigoyen", pace: 14, extra: 4 },
+      { at: [-643, 394], pass: true, label: "3", text: "Punto 3 de 5: Av. San Martín", pace: 14, extra: 4 },
+      { at: [-627, -1060], pass: true, label: "4", text: "Punto 4 de 5: Av. Entre Ríos", pace: 14, extra: 4 },
+      { at: [384, -1680], pass: true, label: "Meta", text: "¡A la meta! Av. del Bicentenario", pace: 14, extra: 4 },
     ],
     end: "Nadie en Salta dobla como vos.",
   },
@@ -119,7 +119,7 @@ export const MISSIONS = [
 ];
 
 // Places for the endless taxi rides
-const RIDE_PLACES = [
+export const RIDE_PLACES = [
   [448, 515, "la Terminal"],
   [-588, -86, "la Plaza 9 de Julio"],
   [-627, -1388, "la estación de tren"],
@@ -323,11 +323,11 @@ export class MissionManager {
   // Objective line for the HUD
   objective(c) {
     const s = this.step;
-    if (!s) return "Modo libre · Salta Capital";
+    if (!s) return "Elegí una misión en el menú";
     if (!s.foot && !c.inCar) return "Subite al Peugeot 207 negro";
     const d = Math.hypot(c.x - s.pos.x, c.z - s.pos.z);
-    if (s.foot && c.inCar && d < 35) return `Estacioná, bajate del auto y entregá · ${s.label}`;
-    if (!s.foot && !s.pass && d < 14 && Math.abs(c.speed) > 2.2) return `Frená en el marcador · ${s.label}`;
+    if (s.foot && c.inCar && d < 35) return `Estacioná, bajate del auto y entregá: ${s.label}`;
+    if (!s.foot && !s.pass && d < 14 && Math.abs(c.speed) > 2.2) return `Frená en el marcador: ${s.label}`;
     return s.text;
   }
 }

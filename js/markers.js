@@ -1,6 +1,8 @@
 import * as THREE from "../vendor/three.module.min.js";
 
-// Light columns for places to go to, and the violet GPS arrows on the street.
+import { iconImage } from "./icons.js";
+
+// Light columns with a sign on top for places to go to, and the green GPS arrows on the street.
 
 const ARROWS = 26;
 const ARROW_GAP = 22;
@@ -27,7 +29,7 @@ export class WorldMarkers {
     geo.rotateX(-Math.PI / 2);
     this.arrows = new THREE.InstancedMesh(
       geo,
-      new THREE.MeshBasicMaterial({ color: 0xa864ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0x35e08a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }),
       ARROWS
     );
     this.arrows.frustumCulled = false;
@@ -37,7 +39,39 @@ export class WorldMarkers {
     this.arrowKey = "";
   }
 
-  // list: [{ x, z, radius, color, height }]
+  // A yellow (or whatever `color`) diamond like the road warnings, with an icon
+  signTexture(icon, color) {
+    const key = icon + color;
+    this.signs ??= new Map();
+    let t = this.signs.get(key);
+    if (t) return t;
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const x = c.getContext("2d");
+    const hex = "#" + color.toString(16).padStart(6, "0");
+    const fg = color === 0x3f7be0 ? "#ffffff" : "#1c1512";
+    t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const paint = () => {
+      x.setTransform(1, 0, 0, 1, 64, 64);
+      x.rotate(Math.PI / 4);
+      for (const [r, fill] of [[42, hex], [37, fg], [33, hex]]) {
+        x.fillStyle = fill;
+        x.beginPath();
+        x.roundRect(-r, -r, r * 2, r * 2, 9);
+        x.fill();
+      }
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      if (img.complete && img.naturalWidth) x.drawImage(img, 36, 36, 56, 56);
+      t.needsUpdate = true;
+    };
+    const img = iconImage(icon, fg, paint);
+    paint();
+    this.signs.set(key, t);
+    return t;
+  }
+
+  // list: [{ x, z, radius, color, height, icon }]
   set(list) {
     while (this.pool.length < list.length) {
       const group = new THREE.Group();
@@ -46,9 +80,10 @@ export class WorldMarkers {
       const col = new THREE.Mesh(this.colGeo, colMat);
       const ring = new THREE.Mesh(this.ringGeo, ringMat);
       ring.position.y = 0.2;
-      group.add(col, ring);
+      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+      group.add(col, ring, sign);
       this.scene.add(group);
-      this.pool.push({ group, col, ring, colMat, ringMat, radius: 1 });
+      this.pool.push({ group, col, ring, sign, colMat, ringMat, radius: 1 });
     }
     this.pool.forEach((m, i) => {
       const it = list[i];
@@ -59,6 +94,8 @@ export class WorldMarkers {
       m.col.scale.y = it.height || 22;
       m.colMat.color.setHex(it.color);
       m.ringMat.color.setHex(it.color);
+      m.sign.material.map = this.signTexture(it.icon, it.color);
+      m.sign.material.needsUpdate = true;
     });
   }
 
@@ -72,6 +109,9 @@ export class WorldMarkers {
       const d = Math.hypot(cam.x - m.group.position.x, cam.z - m.group.position.z) - m.radius;
       const near = Math.max(0.12, Math.min(1, (d - 4) / 22));
       m.colMat.opacity = (0.34 + Math.sin(timeSec * 4.2) * 0.14) * near;
+      // grows a little with distance so it can be told from a block away
+      m.sign.position.y = 4.2 + Math.sin(timeSec * 2.2) * 0.18 + Math.min(5, d * 0.03);
+      m.sign.scale.setScalar(2 + Math.min(7, Math.max(0, d) * 0.045));
     }
 
     if (!guide?.target || guide.pts.length < 2) {
