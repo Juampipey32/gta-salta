@@ -3,6 +3,7 @@ import { mergeGeometries } from "../vendor/jsm/utils/BufferGeometryUtils.js";
 import { buildRoadGraph, buildSignalVisuals } from "./roadgraph.js";
 import { PeopleManager } from "./people.js";
 import { CarFleet } from "./cars.js";
+import { carContact, MY_CAR } from "./collide.js";
 
 function makeSaetaDestinationTex() {
   const c = document.createElement("canvas");
@@ -201,7 +202,6 @@ function createSculptedNpcCar(type, colorHex, contactShadowTex) {
     g.add(hl, tl);
   }
 
-  g.userData.radius = length * 0.46;
   g.userData.length = length;
   g.userData.width = width;
   g.userData.tailMat = tlMat;
@@ -345,11 +345,11 @@ export class TrafficManager {
       const info = this.fleet.info(MODEL[type] || type);
       const mesh = new THREE.Object3D();
       mesh.visible = false;
-      return { mesh, len: info.length, radius: info.length * 0.46, tailMat: null };
+      return { mesh, len: info.length, halfW: info.width * 0.47, tailMat: null };
     }
     const mesh = createSculptedNpcCar(FALLBACK[type] || type, col, this.contactShadowTex);
     this.scene.add(mesh);
-    return { mesh, len: mesh.userData.length, radius: mesh.userData.radius, tailMat: mesh.userData.tailMat };
+    return { mesh, len: mesh.userData.length, halfW: mesh.userData.width * 0.5, tailMat: mesh.userData.tailMat };
   }
 
   // the Blender models arrived: swap the stand-ins of every car, parked or driving
@@ -747,20 +747,24 @@ export class TrafficManager {
       }
 
       // collision with the player's car
-      const carDist = Math.hypot(v.x - playerCar.x, v.z - playerCar.z);
-      const minSep = v.radius + 1.45;
-      if (carDist < minSep && carDist > 0.01) {
-        const nx = (playerCar.x - v.x) / carDist;
-        const nz = (playerCar.z - v.z) / carDist;
-        const overlap = minSep - carDist;
-        playerCar.x += nx * overlap * 0.7;
-        playerCar.z += nz * overlap * 0.7;
-        const impactSpeed = Math.hypot(playerCar.vx, playerCar.vz);
-        playerCar.vx *= 0.58;
-        playerCar.vz *= 0.58;
+      const touch =
+        Math.abs(playerCar.y - v.y) < 3 &&
+        carContact({ x: playerCar.x, z: playerCar.z, yaw: playerCar.yaw, ...MY_CAR }, { x: v.x, z: v.z, yaw: v.yaw, hw: v.halfW, hl: v.len * 0.49 });
+      if (touch) {
+        const { nx, nz, depth } = touch;
+        playerCar.x += nx * depth * 0.7;
+        playerCar.z += nz * depth * 0.7;
+        // only the speed that goes into the other car counts: a brush along the side is not a crash
+        const closing = -((playerCar.vx + Math.sin(v.yaw) * v.v) * nx + (playerCar.vz + Math.cos(v.yaw) * v.v) * nz);
+        if (closing > 0) {
+          playerCar.vx += nx * closing * 0.85;
+          playerCar.vz += nz * closing * 0.85;
+          playerCar.vx *= 0.92;
+          playerCar.vz *= 0.92;
+          if (inCar && closing > 3.5 && onHit) onHit(closing);
+        }
         v.hitPause = 2.0;
         v.v = 0;
-        if (inCar && impactSpeed > 4.5 && onHit) onHit(impactSpeed);
       }
     }
 

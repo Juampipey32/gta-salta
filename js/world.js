@@ -3,6 +3,7 @@ import { buildStreets } from "./streets.js";
 import { buildFacadeDetails } from "./facades.js";
 import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
+import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
 
 function mergeGeometries(geos) {
   if (!geos.length) return null;
@@ -842,7 +843,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     ...MONUMENT_SITES.map(monumentArea),
     { x: anchors.home.x, z: anchors.home.z, r: 36 },
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
-    { x: anchors.guemes.x, z: anchors.guemes.z, r: 48 },
+    { x: GUEMES.x, z: GUEMES.z, r: GUEMES.clear },
     { x: anchors.san_bernardo.x, z: anchors.san_bernardo.z, r: 65 },
     ...(tcPlan ? [tcPlan.zone] : []),
   ];
@@ -1264,89 +1265,15 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   });
 
   // 6B. MONUMENTO AL GRAL. MARTÍN MIGUEL DE GÜEMES (PASEO GÜEMES)
-  const gX = anchors.guemes.x;
-  const gZ = anchors.guemes.z;
-  const gY = getHeightAt(gX, gZ);
-  const guemesGroup = new THREE.Group();
-  guemesGroup.position.set(gX, gY, gZ);
-
-  const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xa8947a, roughness: 0.85 });
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e6257, roughness: 0.94 });
-  const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x3a2f24, metalness: 0.82, roughness: 0.3 });
-  const ponchoMat = new THREE.MeshStandardMaterial({ color: 0x8f1822, roughness: 0.65, metalness: 0.15 });
-
-  // 3-tier semicircular amphitheater stone stairs
-  for (let t = 0; t < 3; t++) {
-    const tier = new THREE.Mesh(
-      new THREE.CylinderGeometry(20 - t * 3.8, 21 - t * 3.8, 0.85, 28),
-      sandstoneMat
-    );
-    tier.position.y = 0.4 + t * 0.82;
-    tier.receiveShadow = true;
-    guemesGroup.add(tier);
-  }
-
-  // Natural Salta stone mountain base pedestal
-  const rockBase = new THREE.Mesh(new THREE.DodecahedronGeometry(4.6, 1), rockMat);
-  rockBase.scale.set(1.15, 1.35, 1.15);
-  rockBase.position.y = 5.5;
-  const upperColumn = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.8, 4.4, 8), rockMat);
-  upperColumn.position.y = 9.4;
-  guemesGroup.add(rockBase, upperColumn);
-
-  // Sculpted Equestrian Statue (Horse + General Güemes with Poncho Salteño & Gaucho Hat!)
-  const statue = new THREE.Group();
-  statue.position.y = 11.7;
-  const horseBarrel = new THREE.Mesh(new THREE.CapsuleGeometry(0.62, 1.75, 6, 10), bronzeMat);
-  horseBarrel.rotation.x = Math.PI / 2;
-  horseBarrel.position.set(0, 1.3, 0);
-  const horseNeck = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.95, 5, 8), bronzeMat);
-  horseNeck.position.set(0, 2.0, -1.05);
-  horseNeck.rotation.x = 0.48;
-  const horseHead = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.72), bronzeMat);
-  horseHead.position.set(0, 2.48, -1.35);
-  horseHead.rotation.x = 0.32;
-  const legGeoH = new THREE.CylinderGeometry(0.13, 0.1, 1.35, 8);
-  for (const [lx, lz, rx] of [[-0.36, -0.75, -0.35], [0.36, -0.75, 0.15], [-0.36, 0.78, 0.12], [0.36, 0.78, -0.1]]) {
-    const leg = new THREE.Mesh(legGeoH, bronzeMat);
-    leg.position.set(lx, 0.62, lz);
-    leg.rotation.x = rx;
-    statue.add(leg);
-  }
-  const riderPoncho = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.55, 10), ponchoMat);
-  riderPoncho.position.set(0, 2.55, 0.08);
-  const riderHead = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), bronzeMat);
-  riderHead.position.set(0, 3.45, 0.08);
-  const gauchoHat = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 0.09, 14), bronzeMat);
-  gauchoHat.position.set(0, 3.62, 0.08);
-  const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.22, 10), bronzeMat);
-  hatCrown.position.set(0, 3.74, 0.08);
-  statue.add(horseBarrel, horseNeck, horseHead, riderPoncho, riderHead, gauchoHat, hatCrown);
-  guemesGroup.add(statue);
-
-  // Flagpoles: Bandera Argentina & Bandera de Salta
-  const flagMeshes = [];
-  const makeFlagpole = (fx, fz, kind) => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 13.5, 8), new THREE.MeshStandardMaterial({ color: 0xd0d6df, metalness: 0.8 }));
-    pole.position.set(fx, 6.8, fz);
-    const flag = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 2.2, 6, 2),
-      new THREE.MeshStandardMaterial({ map: createFlagTexture(kind), side: THREE.DoubleSide, roughness: 0.7 })
-    );
-    flag.position.set(fx + 1.75, 12.2, fz);
-    guemesGroup.add(pole, flag);
-    flagMeshes.push(flag);
-  };
-  makeFlagpole(-12.5, 8.5, "arg");
-  makeFlagpole(12.5, 8.5, "salta");
+  const guemes = buildGuemes(scene, getHeightAt, createFlagTexture);
+  for (const c of GUEMES_COLLIDERS) registerBldCollision(c);
 
   // Warm monument uplights
   const gSpot = heroSpot(0xffcf88, 55);
-  gSpot.position.set(0, 15.5, 6);
-  heroLights.push({ spot: gSpot, base: 18, nightAdd: 50 });
-  guemesGroup.add(gSpot);
-  scene.add(guemesGroup);
-  enableLandmarkShadows(guemesGroup);
+  gSpot.position.set(3, 11.5, -16);
+  heroLights.push({ spot: gSpot, base: 0, nightAdd: 620 });
+  guemes.group.add(gSpot);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e6257, roughness: 0.94 });
 
   // 6C. CERRO SAN BERNARDO SUMMIT CROSS + ANIMATED TELEFÉRICO SAN BERNARDO
   const sbX = anchors.san_bernardo.x;
@@ -1619,12 +1546,12 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     for (const c of tresCerritos.colliders) registerBldCollision(c);
   }
 
-  // Add iconic palms around Monumento a Güemes
-  for (let a = 0; a < 6; a++) {
-    const ang = (a / 6) * Math.PI * 2;
-    const px = gX + Math.cos(ang) * 23;
-    const pz = gZ + Math.sin(ang) * 23;
-    palmPositions.push({ x: px, z: pz, y: getHeightAt(px, pz), scale: 1.15 });
+  // Tipas behind and beside the Monumento a Güemes; the front stays open to the city
+  for (let a = 0; a < 17; a++) {
+    const ang = -1.95 + (a / 16) * 3.9; // 0 = behind him, to the east
+    const far = 25 + ((a * 7) % 5) * 3.4;
+    const tx = GUEMES.x + Math.cos(ang) * far, tz = GUEMES.z + Math.sin(ang) * far;
+    treePositions.push({ x: tx, z: tz, y: getHeightAt(tx, tz), kind: "green", scale: 1.05 + ((a * 3) % 4) * 0.14 });
   }
 
   const dummy = new THREE.Object3D();
@@ -1847,9 +1774,10 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     spawnCarPos,
     spawnPlayerPos,
     missionTarget: { x: targetX, z: targetZ, y: targetY, radius: 6.5 },
+    guemes,
     landmarks: {
       home: { x: spawnCarPos.x, z: spawnCarPos.z, yaw: startYaw },
-      guemes: { x: gX - 28, z: gZ + 22, yaw: Math.PI * 0.78 },
+      guemes: GUEMES_ARRIVAL,
       centro: {
         x: getStreetInfoAt(anchors.centro.x, anchors.centro.z).x,
         z: getStreetInfoAt(anchors.centro.x, anchors.centro.z).z,
@@ -1905,10 +1833,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
         g.mesh.position.y -= 1.4;
       }
 
-      // Gentle flag wave on Monumento a Güemes
-      for (const fl of flagMeshes) {
-        fl.rotation.y = Math.sin(timeSec * 2.4) * 0.18;
-      }
+      guemes.update(timeSec, px, pz);
 
       // Cycle Salta traffic lights (12s cycle: 6s green, 1.5s yellow, 4.5s red)
       for (const tl of trafficLights) {
