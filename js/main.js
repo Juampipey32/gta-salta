@@ -276,15 +276,16 @@ class GameApp {
         Promise.all(["800 condensed 40px Archivo", "750 20px Archivo"].map((f) => document.fonts.load(f))).catch(() => {}),
         new Promise((r) => setTimeout(r, 4000)),
       ]);
-      this.loadStep("Levantando más de 90.000 edificios", 60);
+      this.loadStep("Levantando más de 90.000 edificios", 34);
       await new Promise((r) => setTimeout(r, 80));
 
-      this.initThree();
+      await this.initThree();
       this.bindGameplayEvents();
       this.applyTimeOfDay(this.timeKey);
       this.applyQuality(this.qualityKey);
       this.syncTouchVisibility();
       this.beginPlay();
+      await this.prepareGraphics();
       if (who) {
         // The first frames can freeze the page for many seconds while the graphics card
         // prepares, and the server hangs up on whoever takes 8 s to say hello: connect
@@ -317,19 +318,66 @@ class GameApp {
     }
   }
 
-  initThree() {
+  // Everything the first frames need, done behind the loading screen: models and sky in
+  // place, shaders compiled side by side by the graphics card, and one frame drawn.
+  async prepareGraphics() {
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    this.loadStep("Trayendo autos, árboles y gente", 74);
+    const compile = () => {
+      this.renderer.setRenderTarget(this.postfx.target); // the target is part of what gets compiled
+      this.renderer.compile(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+    };
+    // The city starts compiling as soon as its sky is here, while the models download
+    this.skyReady.then(compile);
+    await Promise.race([Promise.allSettled([this.skyReady, ...this.loads, this.traffic.ready, this.traffic.people.ready]), pause(12000)]);
+    if (!this.scene.environment) this.scene.environment = this.paintedSky(this.timeKey);
+
+    this.loadStep("Preparando los gráficos. La primera vez tarda más", 80);
+    await pause(30);
+    const r = this.renderer;
+    const parallel = r.extensions.has("KHR_parallel_shader_compile");
+    const limit = performance.now() + 90000;
+    // Twice: the first update makes some things (shop signs, far trees) that only show up
+    // in the scene on the next one.
+    for (const [from, to] of [[80, 96], [96, 99]]) {
+      const { x, y, z, yaw } = this.inCar ? this.carPhys : this.player;
+      this.traffic.update(0.016, x, z, this.carPhys, this.inCar, () => {});
+      this.world.update(performance.now() / 1000, x, z);
+      this.signs.update(x, z);
+      this.trees?.update(0.016, x, z);
+      this.updateSunShadow(x, y, z);
+      this.updateCamera(0.016, x, y, z, yaw);
+      this.updateMissionAndHud(x, z, this.world.getStreetInfoAt(x, z), 0, performance.now() / 1000);
+
+      compile();
+      const all = [...r.info.programs];
+      while (parallel && performance.now() < limit) {
+        const ready = all.filter((p) => p.isReady()).length;
+        $("loading-bar").style.width = from + ((to - from) * ready) / all.length + "%";
+        if (ready === all.length) break;
+        await pause(60);
+      }
+      this.postfx.render(0.016);
+      await pause(0);
+    }
+  }
+
+  async initThree() {
     const q = QUALITY_SETTINGS[this.qualityKey];
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: this.qualityKey !== "low",
       powerPreference: "high-performance",
     });
+    // Asking for the errors of each shader makes the page wait for it: with ?shaders only
+    this.renderer.debug.checkShaderErrors = new URLSearchParams(location.search).has("shaders");
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(q.pixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = q.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // the soft one is gone from three.js: it swaps it on the first frame and every shader compiles again
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xc26a62, 280, 1750);
@@ -356,9 +404,16 @@ class GameApp {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = loadSaltaTextures(maxAniso);
 
+    // Breathe between the heavy steps, so the loading bar moves
+    const step = (text, percent) => (this.loadStep(text, percent), new Promise((r) => setTimeout(r, 30)));
+
     // World
-    this.world = buildSaltaWorld(this.scene, this.worldData, this.textures, this.cityData);
+    this.world = await buildSaltaWorld(this.scene, this.worldData, this.textures, this.cityData, (percent) =>
+      step("Levantando más de 90.000 edificios", percent)
+    );
     this.cityData = null;
+
+    await step("Estacionando el 207", 64);
 
     // Hero Car: Sculpted Black Peugeot 207 Compact
     this.peugeot = createPeugeot207(this.textures.plate);
@@ -376,18 +431,21 @@ class GameApp {
     this.character = createPlayerCharacter();
     this.scene.add(this.character.group);
     // Realistic body + walk cycle stream in after start; the simple figure stays until then.
-    this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err));
-    this.loadRealTrees();
-    loadMonuments(this.scene, this.world.monumentSites, this.world.getHeightAt, this.textures).catch((e) =>
+    this.loads = [];
+    this.loads.push(this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err)));
+    this.loads.push(this.loadRealTrees());
+    this.loads.push(loadMonuments(this.scene, this.world.monumentSites, this.world.getHeightAt, this.textures).catch((e) =>
       console.warn("monumentos no cargaron", e)
-    );
+    ));
 
     // Traffic & Minimap
+    await step("Largando el tránsito", 68);
     this.traffic = new TrafficManager(this.scene, this.world, this.textures.contactShadow, {
       camera: this.camera,
       centro: this.worldData.anchors?.centro,
       quality: this.qualityKey,
     });
+    await step("Colgando los carteles", 71);
     this.signs = new StreetSigns({ scene: this.scene, renderer: this.renderer, world: this.world, graph: this.traffic.graph });
     this.minimap = new Minimap($("minimap-canvas"), this.worldData);
 
@@ -442,7 +500,7 @@ class GameApp {
   applyHdri(key) {
     const p = TIME_PRESETS[key] || TIME_PRESETS.sunset;
     const lighting = HDRI_LIGHTING[key] || HDRI_LIGHTING.sunset;
-    loadHdriEnvironment(this.renderer, key)
+    return loadHdriEnvironment(this.renderer, key)
       .then(({ texture, sunAzimuth }) => {
         if (this.timeKey !== key) return;
         this.scene.environment = texture;
@@ -452,7 +510,18 @@ class GameApp {
         this.scene.environmentRotation.set(0, targetAzimuth - sunAzimuth, 0);
         this.hemiLight.intensity = p.hemiInt * lighting.hemiScale;
       })
-      .catch((err) => console.warn("HDRI no disponible, sigo con el cielo pintado:", err));
+      .catch((err) => {
+        console.warn("HDRI no disponible, uso el cielo pintado:", err);
+        if (this.timeKey !== key) return;
+        this.scene.environment = this.paintedSky(key);
+        this.scene.environmentIntensity = 1.0;
+        this.scene.environmentRotation.set(0, 0, 0);
+      });
+  }
+
+  // Reflections drawn from the sky colours, for when the photo is missing
+  paintedSky(key) {
+    return (this.envMaps[key] ??= createEnvMap(this.renderer, key));
   }
 
   updateSunShadow(px, py, pz) {
@@ -494,13 +563,9 @@ class GameApp {
     this.sunOffset = new THREE.Vector3(...p.sunPos);
     this.renderer.toneMappingExposure = p.exposure;
 
-    if (!this.envMaps[key]) {
-      this.envMaps[key] = createEnvMap(this.renderer, key);
-    }
-    this.scene.environment = this.envMaps[key];
-    this.scene.environmentIntensity = 1.0;
-    this.scene.environmentRotation.set(0, 0, 0);
-    this.applyHdri(key);
+    // The previous sky stays until the new one arrives: a stand-in of another size would
+    // make every shader compile again.
+    this.skyReady = this.applyHdri(key);
     this.postfx.applyGrade(key);
     this.sky.applyPreset(key, p.sunPos);
     this.world.setNightFactor(p.nightFactor);

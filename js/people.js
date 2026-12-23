@@ -169,7 +169,7 @@ export class PeopleManager {
     this._s = new THREE.Vector3();
     this._e = new THREE.Euler(0, 0, 0, "YXZ");
 
-    this.loadKit().catch((err) => console.warn("Peatones realistas no cargaron:", err));
+    this.ready = this.loadKit().catch((err) => console.warn("Peatones realistas no cargaron:", err));
   }
 
   async loadKit() {
