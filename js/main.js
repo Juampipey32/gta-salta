@@ -437,6 +437,7 @@ class GameApp {
     this.loads.push(loadMonuments(this.scene, this.world.monumentSites, this.world.getHeightAt, this.textures).catch((e) =>
       console.warn("monumentos no cargaron", e)
     ));
+    this.loads.push(this.world.guemes.load().catch((e) => console.warn("Güemes no cargó", e)));
 
     // Traffic & Minimap
     await step("Largando el tránsito", 68);

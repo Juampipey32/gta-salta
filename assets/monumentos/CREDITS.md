@@ -11,3 +11,18 @@ Para regenerarlos:
 python tools/blender/monumentos.py -- monumentos-sin-comprimir.glb
 npx gltfpack -i monumentos-sin-comprimir.glb -o assets/monumentos/monumentos.glb -cc -kn -km -kv
 ```
+
+## Monumento a Güemes
+
+`guemes-bronce.glb`, `guemes-gauchos.glb` y `guemes-piedra.glb` los esculpimos con código, sin
+contenido de terceros: `tools/monumentos/guemes.py` (necesita numpy y scipy) arma las figuras y la
+piedra; `js/guemes.js` agrega las placas, la fuente y la explanada. Las proporciones salen de mirar
+fotos del monumento real, obra de Víctor Garino. La inscripción larga es solo decorativa.
+Su ubicación es la de OpenStreetMap, sobre Avenida Uruguay.
+
+```
+python tools/monumentos/guemes.py .
+npx gltfpack -i bronce.glb -o assets/monumentos/guemes-bronce.glb -cc -kn -km -kv -si 0.09
+npx gltfpack -i gauchos.glb -o assets/monumentos/guemes-gauchos.glb -cc -kn -km -kv -si 0.035
+npx gltfpack -i piedra.glb -o assets/monumentos/guemes-piedra.glb -cc -kn -km -kv
+```
