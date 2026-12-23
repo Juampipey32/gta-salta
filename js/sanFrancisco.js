@@ -21,7 +21,7 @@ export const SF_CLEAR = [[0, 6, 10], [0, 22, 10], [0, 38, 10], [0, 54, 10], [0, 
 });
 export const SF_COLLIDERS = [[0, 34, 9.9, 36.2], [...TOWER, 4.9, 4.9], [...SAINT, 1.3, 1.3]].map(([lx, lz, hx, hz]) => {
   const [x, z] = toWorld(lx, lz);
-  return { x, z, hx, hz, cos: Math.cos(-YAW), sin: Math.sin(-YAW), radius: Math.hypot(hx, hz) };
+  return { x, z, hx, hz, cos: C, sin: S, radius: Math.hypot(hx, hz) };
 });
 // coming along Caseros, with the tower in front
 export const SF_ARRIVAL = { x: -367, z: -4.2, yaw: -Math.PI / 2 - 0.16 };

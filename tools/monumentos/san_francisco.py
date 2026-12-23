@@ -440,7 +440,7 @@ def saint():
     m.band([(-0.12, 4.05), (-0.1, 2.9)], 0.05, -0.62, -0.4, BRONZE)
 
 
-def write(path):
+def write(path, model=None):
     blob, views, acc, ms, nodes = b"", [], [], [], []
 
     def put(a, target, typ, comp):
@@ -454,7 +454,7 @@ def write(path):
         blob += a.tobytes()
         return len(acc) - 1
 
-    for k, (name, parts) in enumerate(M.parts.items()):
+    for k, (name, parts) in enumerate((model or M).parts.items()):
         p, n, c = (np.concatenate([q[i] for q in parts]).astype("<f4") for i in range(3))
         # winding must agree with the normals
         t = p.reshape(-1, 3, 3)
@@ -465,7 +465,7 @@ def write(path):
         ms.append({"name": name, "primitives": [{"attributes": at, "indices": put(idx.ravel(), 34963, "SCALAR", 5125), "material": int(name == "luz")}]})
         nodes.append({"name": name, "mesh": k})
         print(name, len(idx), "triangulos", p.min(0).round(1), p.max(0).round(1))
-    j = {"asset": {"version": "2.0", "generator": "san_francisco.py"}, "scene": 0, "scenes": [{"nodes": [0, 1, 2]}], "nodes": nodes, "meshes": ms, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": len(blob)}],
+    j = {"asset": {"version": "2.0", "generator": "san_francisco.py"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": ms, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": len(blob)}],
          "materials": [{"name": "cuerpo", "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.85}}, {"name": "luz", "emissiveFactor": [1, 1, 1], "pbrMetallicRoughness": {"metallicFactor": 0}}]}
     js = json.dumps(j).encode()
     js += b" " * (-len(js) % 4)
