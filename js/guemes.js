@@ -155,7 +155,7 @@ function plate(points, depth, material, side) {
 }
 
 // Paving that lies on the hill: `at(u, v)` gives local x, z
-function paving(site, nu, nv, at, lift, tone) {
+export function paving(site, nu, nv, at, lift, tone) {
   const pos = [], col = [], idx = [];
   for (let j = 0; j <= nv; j++) {
     for (let i = 0; i <= nu; i++) {

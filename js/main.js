@@ -438,6 +438,7 @@ class GameApp {
       console.warn("monumentos no cargaron", e)
     ));
     this.loads.push(this.world.guemes.load().catch((e) => console.warn("Güemes no cargó", e)));
+    this.loads.push(this.world.sanFrancisco.load().catch((e) => console.warn("San Francisco no cargó", e)));
 
     // Traffic & Minimap
     await step("Largando el tránsito", 68);
@@ -1112,6 +1113,7 @@ class GameApp {
       home: "Los Azahares 69, Tres Cerritos",
       guemes: "Monumento al Gral. Güemes",
       centro: "Centro de Salta Capital",
+      sanfrancisco: "Iglesia San Francisco",
       cosalta: "Cosalta, Los Lanceros 1450",
     };
     this.showToast(labels[landmarkKey] || landmarkKey, 3000);

@@ -70,7 +70,7 @@ function signMaterial(map, extra = {}) {
       .replace("#include <uv_vertex>", "#include <uv_vertex>\nvMapUv += aCell;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float uGlow;")
-      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += diffuseColor.rgb * uGlow;");
+      .replace("#include <emissivemap_fragment>", "if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.3); // bare metal behind\ntotalEmissiveRadiance += diffuseColor.rgb * uGlow;");
   };
   return m;
 }

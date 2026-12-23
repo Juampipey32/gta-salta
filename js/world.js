@@ -4,6 +4,7 @@ import { buildFacadeDetails } from "./facades.js";
 import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
+import { buildSanFrancisco, SF_CLEAR, SF_COLLIDERS, SF_ARRIVAL } from "./sanFrancisco.js";
 
 function mergeGeometries(geos) {
   if (!geos.length) return null;
@@ -844,6 +845,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     { x: anchors.home.x, z: anchors.home.z, r: 36 },
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
     { x: GUEMES.x, z: GUEMES.z, r: GUEMES.clear },
+    ...SF_CLEAR,
     { x: anchors.san_bernardo.x, z: anchors.san_bernardo.z, r: 65 },
     ...(tcPlan ? [tcPlan.zone] : []),
   ];
@@ -1266,7 +1268,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
 
   // 6B. MONUMENTO AL GRAL. MARTÍN MIGUEL DE GÜEMES (PASEO GÜEMES)
   const guemes = buildGuemes(scene, getHeightAt, createFlagTexture);
-  for (const c of GUEMES_COLLIDERS) registerBldCollision(c);
+  const sanFrancisco = buildSanFrancisco(scene, getHeightAt);
+  for (const c of [...GUEMES_COLLIDERS, ...SF_COLLIDERS]) registerBldCollision(c);
 
   // Warm monument uplights
   const gSpot = heroSpot(0xffcf88, 55);
@@ -1775,9 +1778,11 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     spawnPlayerPos,
     missionTarget: { x: targetX, z: targetZ, y: targetY, radius: 6.5 },
     guemes,
+    sanFrancisco,
     landmarks: {
       home: { x: spawnCarPos.x, z: spawnCarPos.z, yaw: startYaw },
       guemes: GUEMES_ARRIVAL,
+      sanfrancisco: SF_ARRIVAL,
       centro: {
         x: getStreetInfoAt(anchors.centro.x, anchors.centro.z).x,
         z: getStreetInfoAt(anchors.centro.x, anchors.centro.z).z,
@@ -1806,6 +1811,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       streets.setNightFactor(nightFactor);
       facadeDetails.setNightFactor(nightFactor);
       tresCerritos?.setNightFactor(nightFactor);
+      sanFrancisco.setNightFactor(nightFactor);
     },
     setDetailDistance(d) {
       streets.setDetailDistance(d);
