@@ -219,7 +219,8 @@ function createFlagTexture(kind) {
   return tex;
 }
 
-export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
+// breathe(percent) lets the page draw the loading bar between the heavy parts
+export async function buildSaltaWorld(scene, worldData, textures, cityData = null, breathe = async () => {}) {
   const elev = worldData.elevation;
   const anchors = worldData.anchors;
   const routePts = worldData.route.pts;
@@ -391,6 +392,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
     scene.add(parkMesh);
   }
 
+  await breathe(38);
   // --- 4. Road Spatial Hash + PBR Road Ribbons ---
   const ROAD_CELL = 30;
   const roadGrid = new Map();
@@ -628,6 +630,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
     return { dist: Math.sqrt(bestDist), x: bestPt.x, z: bestPt.z, name: bestName, yaw: bestAngle };
   };
 
+  await breathe(42);
   // --- 5. PBR Buildings + Pitched Terracotta Roofs + Argentine Rooftop Water Tanks ---
   const BLD_CELL = 36;
   const buildingGrid = new Map();
@@ -1031,6 +1034,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
 
   // 3D doors, balconies, grilles, shop windows, awnings and signs on the row houses
   if (city) rowHouses.push(...city.frontHouses(anchors.centro.x, anchors.centro.z, 9000));
+  await breathe(48);
   const facadeDetails = buildFacadeDetails(scene, rowHouses);
 
   // window cells per facade texture repeat (columns, rows)
@@ -1109,8 +1113,33 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
     scene.add(tankInst);
   }
 
+  await breathe(52);
   // --- 6. MUSEUM-GRADE HERO LANDMARKS ---
+  // The landmarks are kilometres apart and their lamps reach 60 m at most, so one real light
+  // serves them all, at the nearest one: every light makes every shader longer.
   const heroLights = [];
+  const heroLight = new THREE.PointLight(0xffffff, 0, 60);
+  scene.add(heroLight);
+  const heroSpot = (color, reach) => {
+    const o = new THREE.Object3D();
+    o.userData = { color, reach };
+    return o;
+  };
+  let heroLit = null;
+  const moveHeroLight = (px, pz) => {
+    let best = null, bd = Infinity;
+    for (const hl of heroLights) {
+      hl.at ??= hl.spot.getWorldPosition(new THREE.Vector3());
+      const d = (hl.at.x - px) ** 2 + (hl.at.z - pz) ** 2;
+      if (d < bd) (bd = d), (best = hl);
+    }
+    if (best === heroLit) return;
+    heroLit = best;
+    heroLight.position.copy(best.at);
+    heroLight.color.setHex(best.spot.userData.color);
+    heroLight.distance = best.spot.userData.reach;
+    heroLight.intensity = best.intensity;
+  };
 
   // 6A. TU CASA — LOS AZAHARES 69, TRES CERRITOS
   const homeInfo = getStreetInfoAt(anchors.home.x, anchors.home.z);
@@ -1187,9 +1216,9 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
   lawn.position.set(-0.5, 0.02, 0.5);
 
   // Warm porch & driveway lights + LOS AZAHARES 69 street plaque
-  const porchLight = new THREE.PointLight(0xffcb78, 22, 26);
+  const porchLight = heroSpot(0xffcb78, 26);
   porchLight.position.set(-4.6, 3.2, -1.0);
-  heroLights.push({ light: porchLight, base: 7, nightAdd: 24 });
+  heroLights.push({ spot: porchLight, base: 7, nightAdd: 24 });
 
   const signPostHome = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 8), ironMat);
   signPostHome.position.set(-8.6, 1.6, 4.6);
@@ -1312,9 +1341,9 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
   makeFlagpole(12.5, 8.5, "salta");
 
   // Warm monument uplights
-  const gSpot = new THREE.PointLight(0xffcf88, 45, 55);
+  const gSpot = heroSpot(0xffcf88, 55);
   gSpot.position.set(0, 15.5, 6);
-  heroLights.push({ light: gSpot, base: 18, nightAdd: 50 });
+  heroLights.push({ spot: gSpot, base: 18, nightAdd: 50 });
   guemesGroup.add(gSpot);
   scene.add(guemesGroup);
   enableLandmarkShadows(guemesGroup);
@@ -1524,9 +1553,9 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
     new THREE.MeshStandardMaterial({ color: 0x383d46, roughness: 0.88 })
   );
   yard.position.set(2, 0.05, 0);
-  const cosLight = new THREE.PointLight(0xd9ecff, 50, 60);
+  const cosLight = heroSpot(0xd9ecff, 60);
   cosLight.position.set(12, 12, 0);
-  heroLights.push({ light: cosLight, base: 18, nightAdd: 50 });
+  heroLights.push({ spot: cosLight, base: 18, nightAdd: 50 });
 
   cosGroup.add(lancerosSign, lancerosPost, yard, cosLight);
   scene.add(cosGroup);
@@ -1546,6 +1575,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
   const targetZ = cosStreet.z;
   const targetY = getHeightAt(targetX, targetZ);
 
+  await breathe(55);
   // --- 7. Multi-Cluster Lapachos, Jacarandás & Salta Palm Trees (InstancedMesh) ---
   const treePositions = [];
   const palmPositions = [];
@@ -1649,6 +1679,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
     addChunkedInstances(scene, buildPalmFrondsGeo(), new THREE.MeshStandardMaterial({ color: 0x3a7335, roughness: 0.78 }), palmPositions, palmMatrix);
   }
 
+  await breathe(58);
   // --- 8. Streetlights + Additive Night Glow Halos + Working Traffic Lights (Semáforos) ---
   const lampPts = [];
   for (let i = 0; i < routePts.length - 1; i++) {
@@ -1841,9 +1872,8 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
         s.visible = nightFactor > 0.2;
         s.material.opacity = 0.18 + nightFactor * 0.6;
       }
-      for (const hl of heroLights) {
-        hl.light.intensity = hl.base + nightFactor * hl.nightAdd;
-      }
+      for (const hl of heroLights) hl.intensity = hl.base + nightFactor * hl.nightAdd;
+      if (heroLit) heroLight.intensity = heroLit.intensity;
       crossGlow.material.opacity = 0.25 + nightFactor * 0.7;
       streets.setNightFactor(nightFactor);
       facadeDetails.setNightFactor(nightFactor);
@@ -1863,6 +1893,7 @@ export function buildSaltaWorld(scene, worldData, textures, cityData = null) {
       city?.update(px, pz);
       facadeDetails.updateVisibility(px, pz);
       tresCerritos?.update(timeSec, px, pz);
+      moveHeroLight(px, pz);
       // Aviation strobe on Cerro San Bernardo antenna
       aviationBeacon.visible = Math.sin(timeSec * 4.5) > 0.15;
 

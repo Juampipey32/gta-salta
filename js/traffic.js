@@ -319,7 +319,7 @@ export class TrafficManager {
     this.range = CAR_RANGE[this.quality];
     this.needInit = true;
     this.fleet = new CarFleet(scene, this.quality, 40, contactShadowTex, { cosalta: cosaltaSideTex });
-    this.fleet
+    this.ready = this.fleet
       .load()
       .then(() => this.useFleet())
       .catch((e) => console.warn("autos 3D no cargaron, quedan los de antes", e));
