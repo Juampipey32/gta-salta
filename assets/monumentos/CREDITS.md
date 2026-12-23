@@ -1,15 +1,17 @@
 # Monumentos
 
-`monumentos.glb` tiene el Cabildo y la Catedral Basílica de Salta, frente a la Plaza 9 de Julio.
-Los modelamos para este juego en Blender con `tools/blender/monumentos.py`, a partir de su
-disposición conocida (galería de 15 arcos en dos pisos y torre central en el Cabildo; fachada con
-tres portales, dos campanarios y cúpula en la Catedral). No hay contenido de terceros.
+## Catedral Basílica y Cabildo
 
-Para regenerarlos:
+`catedral.glb` y `cabildo.glb` los modelamos con código, sin contenido de terceros: `tools/monumentos/plaza.py`
+(necesita numpy y usa las piezas de `san_francisco.py`) arma los edificios; `js/plaza9.js` los ubica y agrega
+el piso, los choques y las luces. Las proporciones salen de mirar fotos de los edificios reales, frente a la
+Plaza 9 de Julio, y su planta es la de OpenStreetMap.
 
 ```
-python tools/blender/monumentos.py -- monumentos-sin-comprimir.glb
-npx gltfpack -i monumentos-sin-comprimir.glb -o assets/monumentos/monumentos.glb -cc -kn -km -kv
+python tools/monumentos/plaza.py catedral catedral-sin-comprimir.glb
+python tools/monumentos/plaza.py cabildo cabildo-sin-comprimir.glb
+npx gltfpack -i catedral-sin-comprimir.glb -o assets/monumentos/catedral.glb -cc -kn -km -kv -vp 15
+npx gltfpack -i cabildo-sin-comprimir.glb -o assets/monumentos/cabildo.glb -cc -kn -km -kv -vp 15
 ```
 
 ## Monumento a Güemes

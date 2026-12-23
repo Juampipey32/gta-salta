@@ -4,6 +4,7 @@ import { buildFacadeDetails } from "./facades.js";
 import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
+import { buildPlazaMonuments, PLAZA_CLEAR, PLAZA_COLLIDERS, CATEDRAL_ARRIVAL, CABILDO_ARRIVAL } from "./plaza9.js";
 import { buildSanFrancisco, SF_CLEAR, SF_COLLIDERS, SF_ARRIVAL } from "./sanFrancisco.js";
 
 function mergeGeometries(geos) {
@@ -650,6 +651,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     return "commercial";
   };
 
+  // rec: middle x, z, half sizes hx, hz, and the cosine and sine of its rotation.y
   const registerBldCollision = (rec) => {
     buildingBoxes.push(rec);
     const span = rec.radius + 4;
@@ -732,10 +734,10 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
         if (!list) continue;
         for (const b of list) {
           if (Math.hypot(x - b.x, z - b.z) > r + b.radius) continue;
-          const B = rectCorners(b.x, b.z, b.hx, b.hz, b.cos, b.sin);
+          const B = rectCorners(b.x, b.z, b.hx, b.hz, b.cos, -b.sin);
           if (
             projOverlap(A, B, c, sn) && projOverlap(A, B, -sn, c) &&
-            projOverlap(A, B, b.cos, b.sin) && projOverlap(A, B, -b.sin, b.cos)
+            projOverlap(A, B, b.cos, -b.sin) && projOverlap(A, B, b.sin, b.cos)
           ) return true;
         }
       }
@@ -807,8 +809,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       z: cz,
       hx: w * 0.5,
       hz: d * 0.5,
-      cos: Math.cos(-yaw),
-      sin: Math.sin(-yaw),
+      cos: Math.cos(yaw),
+      sin: Math.sin(yaw),
       radius: Math.hypot(w * 0.5, d * 0.5),
     });
   };
@@ -828,20 +830,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     return false;
   };
 
-  // Cabildo (south side, on Caseros) and Catedral (north side, on España) of Plaza 9 de Julio.
-  // x, z is the middle of the facade; yaw turns the model so its front follows the street;
-  // w is the frontage and d the depth behind the facade.
-  const MONUMENT_SITES = [
-    { key: "cabildo", x: -568.5, z: -18.8, yaw: -0.077, w: 57, d: 16, hit: { d0: 0.5, d1: 16 } },
-    { key: "catedral", x: -546.5, z: -158.0, yaw: Math.PI - 0.093, w: 44, d: 90, hit: { d0: 0, d1: 88 } },
-  ];
-  const monumentArea = (m) => {
-    const cx = m.x + Math.sin(m.yaw) * (m.d / 2);
-    const cz = m.z + Math.cos(m.yaw) * (m.d / 2);
-    return { x: cx, z: cz, r: Math.hypot(m.w, m.d) * 0.5 };
-  };
   const heroExclusions = [
-    ...MONUMENT_SITES.map(monumentArea),
+    ...PLAZA_CLEAR,
     { x: anchors.home.x, z: anchors.home.z, r: 36 },
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
     { x: GUEMES.x, z: GUEMES.z, r: GUEMES.clear },
@@ -851,20 +841,6 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   ];
   const isHeroZone = (x, z, r = 0) =>
     heroExclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r + r);
-
-  // the monuments are solid for the player and the cars
-  for (const m of MONUMENT_SITES) {
-    const mid = (m.hit.d0 + m.hit.d1) / 2;
-    registerBldCollision({
-      x: m.x + Math.sin(m.yaw) * mid,
-      z: m.z + Math.cos(m.yaw) * mid,
-      hx: m.w * 0.5,
-      hz: (m.hit.d1 - m.hit.d0) * 0.5,
-      cos: Math.cos(-m.yaw),
-      sin: Math.sin(-m.yaw),
-      radius: Math.hypot(m.w, m.hit.d1 - m.hit.d0) * 0.5,
-    });
-  }
 
   const rand = seededRand(2072026);
 
@@ -1261,15 +1237,16 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     z: chaletZ,
     hx: 5.8,
     hz: 6.2,
-    cos: Math.cos(-homeYaw),
-    sin: Math.sin(-homeYaw),
+    cos: Math.cos(homeYaw),
+    sin: Math.sin(homeYaw),
     radius: 8.5,
   });
 
   // 6B. MONUMENTO AL GRAL. MARTÍN MIGUEL DE GÜEMES (PASEO GÜEMES)
   const guemes = buildGuemes(scene, getHeightAt, createFlagTexture);
   const sanFrancisco = buildSanFrancisco(scene, getHeightAt);
-  for (const c of [...GUEMES_COLLIDERS, ...SF_COLLIDERS]) registerBldCollision(c);
+  const plaza9 = buildPlazaMonuments(scene, getHeightAt);
+  for (const c of [...GUEMES_COLLIDERS, ...SF_COLLIDERS, ...PLAZA_COLLIDERS]) registerBldCollision(c);
 
   // Warm monument uplights
   const gSpot = heroSpot(0xffcf88, 55);
@@ -1495,8 +1472,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     z: cosZ + cosPerpZ * cosSide * 4,
     hx: 12,
     hz: 19,
-    cos: Math.cos(-cosGroup.rotation.y),
-    sin: Math.sin(-cosGroup.rotation.y),
+    cos: Math.cos(cosGroup.rotation.y),
+    sin: Math.sin(cosGroup.rotation.y),
     radius: 23,
   });
 
@@ -1779,10 +1756,13 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     missionTarget: { x: targetX, z: targetZ, y: targetY, radius: 6.5 },
     guemes,
     sanFrancisco,
+    plaza9,
     landmarks: {
       home: { x: spawnCarPos.x, z: spawnCarPos.z, yaw: startYaw },
       guemes: GUEMES_ARRIVAL,
       sanfrancisco: SF_ARRIVAL,
+      catedral: CATEDRAL_ARRIVAL,
+      cabildo: CABILDO_ARRIVAL,
       centro: {
         x: getStreetInfoAt(anchors.centro.x, anchors.centro.z).x,
         z: getStreetInfoAt(anchors.centro.x, anchors.centro.z).z,
@@ -1812,6 +1792,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       facadeDetails.setNightFactor(nightFactor);
       tresCerritos?.setNightFactor(nightFactor);
       sanFrancisco.setNightFactor(nightFactor);
+      plaza9.setNightFactor(nightFactor);
     },
     setDetailDistance(d) {
       streets.setDetailDistance(d);
@@ -1819,7 +1800,6 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       city?.setDetailDistance(d);
     },
     facadeStats: facadeDetails.count,
-    monumentSites: MONUMENT_SITES,
     rowHouses,
     city,
     update(timeSec, px = 0, pz = 0) {

@@ -4,7 +4,6 @@ import { PostFX } from "./postfx.js";
 import { createSkySystem } from "./sky.js";
 import { createPeugeot207 } from "./peugeot207.js";
 import { TouchControls } from "./touch.js";
-import { loadMonuments } from "./monuments.js";
 import { createPlayerCharacter } from "./character.js";
 import { buildSaltaWorld } from "./world.js";
 import { decodeBuildings } from "./cityBuildings.js";
@@ -434,9 +433,7 @@ class GameApp {
     this.loads = [];
     this.loads.push(this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err)));
     this.loads.push(this.loadRealTrees());
-    this.loads.push(loadMonuments(this.scene, this.world.monumentSites, this.world.getHeightAt, this.textures).catch((e) =>
-      console.warn("monumentos no cargaron", e)
-    ));
+    this.loads.push(this.world.plaza9.load().catch((e) => console.warn("Catedral y Cabildo no cargaron", e)));
     this.loads.push(this.world.guemes.load().catch((e) => console.warn("Güemes no cargó", e)));
     this.loads.push(this.world.sanFrancisco.load().catch((e) => console.warn("San Francisco no cargó", e)));
 
@@ -1114,6 +1111,8 @@ class GameApp {
       guemes: "Monumento al Gral. Güemes",
       centro: "Centro de Salta Capital",
       sanfrancisco: "Iglesia San Francisco",
+      catedral: "Catedral Basílica",
+      cabildo: "Cabildo",
       cosalta: "Cosalta, Los Lanceros 1450",
     };
     this.showToast(labels[landmarkKey] || landmarkKey, 3000);

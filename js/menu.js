@@ -52,7 +52,8 @@ const PLACE_ICONS = [[/estación/i, "train-front"], [/estadio/i, "trophy"], [/pl
 const LANDMARKS = [
   ["home", "Los Azahares 69", "Tu casa, en Tres Cerritos", "house"],
   ["guemes", "Monumento a Güemes", "Al pie del cerro San Bernardo", "landmark"],
-  ["centro", "Plaza 9 de Julio", "Catedral y Cabildo", "church"],
+  ["catedral", "Catedral Basílica", "España, frente a la plaza", "church"],
+  ["cabildo", "Cabildo", "Caseros, frente a la plaza", "church"],
   ["sanfrancisco", "Iglesia San Francisco", "Caseros y Córdoba", "church"],
   ["cosalta", "Cosalta", "Los Lanceros 1450", "factory"],
 ];
