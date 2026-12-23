@@ -204,10 +204,10 @@ function glowTexture() {
   return (glowTex = new THREE.CanvasTexture(c));
 }
 
-const NEON = new THREE.Color(0x1dff8a);
+const NEON = new THREE.Color(0x2fdc8c);
 const _tint = new THREE.Color();
 function neonArrows(scene, count, geo) {
-  const core = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false }), count);
+  const core = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false, fog: false }), count);
   const plane = new THREE.PlaneGeometry(6.8, 6.8);
   plane.rotateX(-Math.PI / 2);
   const glow = new THREE.InstancedMesh(
@@ -227,9 +227,8 @@ function neonArrows(scene, count, geo) {
       dummy.updateMatrix();
       core.setMatrixAt(i, dummy.matrix);
       glow.setMatrixAt(i, dummy.matrix);
-      // the hot centre of a neon tube is almost white
-      core.setColorAt(i, _tint.copy(NEON).multiplyScalar(0.75 + light * 0.6).addScalar(light * 0.22));
-      glow.setColorAt(i, _tint.copy(NEON).multiplyScalar(0.45 + light * 0.6));
+          core.setColorAt(i, _tint.copy(NEON).multiplyScalar(0.6 + light * 0.4).addScalar(light * 0.1));
+      glow.setColorAt(i, _tint.copy(NEON).multiplyScalar(0.16 + light * 0.26));
     },
     show(n) {
       for (const m of [core, glow]) {

@@ -26,3 +26,15 @@ npx gltfpack -i bronce.glb -o assets/monumentos/guemes-bronce.glb -cc -kn -km -k
 npx gltfpack -i gauchos.glb -o assets/monumentos/guemes-gauchos.glb -cc -kn -km -kv -si 0.035
 npx gltfpack -i piedra.glb -o assets/monumentos/guemes-piedra.glb -cc -kn -km -kv
 ```
+
+## Iglesia San Francisco
+
+`san-francisco.glb` la modelamos con código, sin contenido de terceros: `tools/monumentos/san_francisco.py`
+(necesita numpy) arma la fachada, el campanario, la nave y la estatua del atrio; `js/sanFrancisco.js`
+agrega los letreros, el piso y las luces. Las proporciones salen de mirar fotos de la iglesia real.
+Su ubicación es la de OpenStreetMap, en Caseros y Córdoba.
+
+```
+python tools/monumentos/san_francisco.py san-francisco-sin-comprimir.glb
+npx gltfpack -i san-francisco-sin-comprimir.glb -o assets/monumentos/san-francisco.glb -cc -kn -km -kv -vp 15
+```
