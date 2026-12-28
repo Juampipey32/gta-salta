@@ -173,6 +173,7 @@ class GameApp {
 
     this.progress = new Progress(safeStorage());
     this.missions = null;
+    this.freeRoam = false; // chosen on the cover: no mission starts or shows up unless asked for
     this.waypoint = null; // place marked on the GPS from the missions list
     this.paused = false;
     this.prompt = null;
@@ -211,6 +212,7 @@ class GameApp {
     });
 
     $("btn-start").addEventListener("click", () => this.startGame());
+    $("btn-free").addEventListener("click", () => this.startGame(null, true));
     $("cover-online").addEventListener("submit", (e) => {
       e.preventDefault();
       this.startGame(this.onlineMenu.choice());
@@ -250,9 +252,10 @@ class GameApp {
   }
 
   // who: { name, room, color } to play with others
-  async startGame(who = null) {
+  async startGame(who = null, freeRoam = false) {
     if (this.started || this.starting) return;
     this.starting = true;
+    this.freeRoam = freeRoam;
     this.audio.init();
     $("title-screen").classList.add("loading");
     $("loading-tip").textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
@@ -691,7 +694,7 @@ class GameApp {
     this.carPhys.tune = this.progress.tuning();
     this.carPhys.health = Math.max(1, this.progress.data.health);
     this.goHome();
-    if (!this.progress.isDone("cosalta")) {
+    if (!this.freeRoam && !this.progress.isDone("cosalta")) {
       this.startMission(MISSIONS[0]);
       this.showToast("Salís de Los Azahares 69. El 207 está en la puerta", 4200);
       return;
@@ -699,7 +702,10 @@ class GameApp {
     const p = this.progress.data.pos;
     if (p) this.putInCar(p.x, p.z, p.yaw);
     this.refreshNav();
-    this.showToast("Buscá un marcador amarillo o elegí una misión en el menú", 4800);
+    this.showToast(
+      this.freeRoam ? "Modo libre: la ciudad es tuya. En el mapa elegís a dónde ir" : "Buscá un marcador amarillo o elegí una misión en el menú",
+      4800
+    );
   }
 
   saveGame() {
@@ -745,7 +751,7 @@ class GameApp {
       this.pins.push({ x: p.x, z: p.z, icon: "star", bg: "#ffc629", fg: "#1c1512", edge: true });
     } else {
       for (const m of mm.available()) {
-        if (this.progress.isDone(m.id)) continue;
+        if (this.freeRoam || this.progress.isDone(m.id)) continue;
         const p = mm.starts.get(m.id);
         marks.push({ x: p.x, z: p.z, radius: 4, color: 0xffc629, icon: "flag" });
         this.pins.push({ x: p.x, z: p.z, icon: "flag", bg: "#ffc629", fg: "#1c1512", edge: true });
@@ -774,7 +780,7 @@ class GameApp {
         next = { key: "taller", text: `Entrar al ${TALLER.name}`, run: () => this.openWorkshop() };
       } else {
         for (const m of this.missions.available()) {
-          if (this.progress.isDone(m.id) && this.waypoint?.id !== m.id) continue;
+          if ((this.freeRoam || this.progress.isDone(m.id)) && this.waypoint?.id !== m.id) continue;
           if (near(this.missions.starts.get(m.id), 7)) {
             next = { key: m.id, text: `Empezar «${m.title}»`, run: () => this.startMission(m) };
             break;
@@ -1586,7 +1592,7 @@ class GameApp {
     const a = mm.active;
     const hasRoute = !!this.guide.target;
     const distM = this.guide.remaining;
-    $("hud-tag").textContent = a ? a.def.title : hasRoute ? "GPS" : "Paseo libre";
+    $("hud-tag").textContent = a ? a.def.title : hasRoute ? "GPS" : this.freeRoam ? "Modo libre" : "Paseo libre";
     $("hud-timer").hidden = !a?.timed;
     if (a?.timed) {
       $("hud-timer").textContent = clock(a.timeLeft);
@@ -1605,7 +1611,7 @@ class GameApp {
       purse.textContent = money;
     }
     $("hud-objective").textContent =
-      !a && hasRoute ? this.waypoint.name : mm.objective(ctx);
+      !a && hasRoute ? this.waypoint.name : !a && this.freeRoam ? "Elegí un lugar en el mapa o andá donde quieras" : mm.objective(ctx);
 
     const kmh = this.inCar ? Math.round(Math.abs(this.carPhys.speed) * 3.6) : Math.round(this.player.speed * 3.6);
     if (kmh !== this.shownKmh) {
