@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23b3122a'/%3E%3Crect x='5' width='4' height='32' fill='%231c1512'/%3E%3Crect x='23' width='4' height='32' fill='%231c1512'/%3E%3C/svg%3E">
   <link rel="preload" href="./assets/fuentes/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/cover_salta.webp" as="image">
-  <link rel="stylesheet" href="./styles.css?v=6">
+  <link rel="stylesheet" href="./styles.css?v=7">
 </head>
 <body>
   <canvas id="world" aria-label="Mundo 3D de Salta Capital"></canvas>
@@ -24,7 +24,8 @@
       <h1>Salta <br>Capital</h1>
 
       <nav id="cover-home" class="cover-page cover-menu">
-        <button id="btn-start" class="btn-main"><span id="start-label">Empezar</span><small id="save-info">Subite al 207 y cruzá la ciudad</small></button>
+        <button id="btn-start" class="btn-main"><span id="start-label">Empezar</span><small id="save-info">Misiones, plata y mejoras para el 207</small></button>
+        <button id="btn-free" class="btn cover-free"><span>Modo libre</span><small>Paseá por Salta sin misiones ni apuro</small></button>
         <button id="btn-cover-online" data-cover="online" class="cover-link" hidden><i data-ico="users"></i>Jugar con otros</button>
         <button data-cover="options" class="cover-link"><i data-ico="settings"></i>Opciones</button>
         <button id="btn-new-game" class="cover-link" hidden><i data-ico="rotate-ccw"></i><span>Partida nueva</span></button>
@@ -244,6 +245,6 @@
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
-  <script type="module" src="./js/main.js?v=18"></script>
+  <script type="module" src="./js/main.js?v=19"></script>
 </body>
 </html>
