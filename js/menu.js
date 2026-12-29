@@ -54,6 +54,7 @@ const LANDMARKS = [
   ["guemes", "Monumento a Güemes", "Al pie del cerro San Bernardo", "landmark"],
   ["catedral", "Catedral Basílica", "España, frente a la plaza", "church"],
   ["cabildo", "Cabildo", "Caseros, frente a la plaza", "church"],
+  ["plaza", "Plaza 9 de Julio", "Zuviría, frente a la glorieta", "landmark"],
   ["sanfrancisco", "Iglesia San Francisco", "Caseros y Córdoba", "church"],
   ["cosalta", "Cosalta", "Los Lanceros 1450", "factory"],
 ];

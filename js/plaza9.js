@@ -36,13 +36,13 @@ export const PLAZA_COLLIDERS = [
   ...solid(CABILDO, [[0, 18.85, 26.65, 15.15], ...PIERS]),
 ];
 
-// from Mitre, across the plaza, so nothing covers the facade
+// from Mitre, across the corners of the plaza that js/plaza9julio.js keeps free of big trees
 export const CATEDRAL_ARRIVAL = { x: -588.3, z: -92, yaw: -0.33 };
 export const CABILDO_ARRIVAL = { x: -589.1, z: -80, yaw: Math.PI + 0.24 };
 
 // Painted walls that give back their own colour under the floodlights. With a site, the light comes from the
 // ground in front of it, so ledges and mouldings stand out.
-function floodlit(color, site) {
+export function floodlit(color, site) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, emissive: color, emissiveIntensity: 0 });
   let relief = "";
   if (site) {
