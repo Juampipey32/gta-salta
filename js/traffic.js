@@ -606,7 +606,7 @@ export class TrafficManager {
         continue;
       }
 
-      // hit by the 207 (Rapier trial): the physics moves it
+      // hit by the 207 (crashPhysics.js): the physics moves it
       if (v.loose) {
         const next = this.settleLoose(v, this, px, pz);
         if (next === "drive") {

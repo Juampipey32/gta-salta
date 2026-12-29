@@ -1,14 +1,21 @@
-// Trial: the 207 and the cars it hits as real rigid bodies (Rapier, WebAssembly). Only loaded with ?rapier.
+// The 207 and the cars it hits as real rigid bodies (Rapier, WebAssembly).
 // The engine, brakes and steering keep the formulas of VehiclePhysics; Rapier adds weight, suspension and crashes.
-import RAPIER from "../vendor/rapier3d.mjs";
+// Rapier only runs while something is about to be touched. The rest of the time the car glides over the ground
+// with the plain formulas, which cost almost nothing. It also plays like that until Rapier has loaded.
 import { VehiclePhysics } from "./vehiclePhysics.js";
 import { carContact, MY_CAR } from "./collide.js";
 
 const PATCH = 64; // ground around the 207, in metres
-const CELLS = 32;
+const CELLS = 16;
 const AWAY = 27; // further than this a hit car is frozen: there is no ground under it
 const SAG = 0.06; // how much the springs sink with the car at rest
 const G = 9.81;
+const CALM_AFTER = 0.25; // seconds without touching anything before Rapier rests again
+
+const WALLS_AT = 22; // walls further than this are left out of Rapier
+const NO_HIT = { hit: false };
+
+let RAPIER = null;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -28,25 +35,57 @@ const yawOf = (q) => {
 const upOf = (q) => 1 - 2 * (q.x * q.x + q.z * q.z);
 
 export class RapierVehicle extends VehiclePhysics {
-  static async create(...args) {
-    await RAPIER.init();
-    return new RapierVehicle(...args);
-  }
-
   constructor(x, z, yaw, world) {
     super(x, z, yaw, world.getHeightAt, world.resolveBuildingCollision);
     this.city = world;
     this.traffic = null;
-    this.w = new RAPIER.World({ x: 0, y: -G, z: 0 });
+    this.w = null; // the Rapier world, once loaded
+    this.awake = false; // true while Rapier moves the car
+    this.quiet = 0;
+    this.near = []; // walls around the car
     this.walls = new Map();
     this.loose = new Set();
-    this.body = this.makeBody(MY_CAR.hw, 0.55, MY_CAR.hl, 1100, true);
+    this.last = { x, y: this.y, z, vx: 0, vz: 0 };
+    this.lean = { pitch: 0, roll: 0 }; // slope of the ground under the car
     this.quat = turned(yaw);
     this.daze = 0; // 1 right after a big crash: the tyres lose the road for a moment
     this.hit = 0;
     this.hitAge = 0;
     this.upside = 0;
-    this.place(x, z, yaw);
+    this.lay(1);
+  }
+
+  // Brings Rapier while the game already runs. If it cannot load, the car keeps the plain formulas
+  async load(traffic, settle) {
+    const lib = (await import("../vendor/rapier3d.mjs")).default;
+    await lib.init();
+    RAPIER = lib;
+    this.w = new RAPIER.World({ x: 0, y: -G, z: 0 });
+    this.body = this.makeBody(MY_CAR.hw, 0.55, MY_CAR.hl, 1100, true);
+    this.warmUp();
+    this.body.body.setEnabled(false);
+    this.resolveBuildingCollision = () => NO_HIT; // walls are for Rapier from now on
+    this.traffic = traffic;
+    traffic.settleLoose = settle;
+    traffic.crash = this;
+  }
+
+  // The first crash is the slow one, while the browser prepares the code: have it now, during the loading
+  warmUp() {
+    const b = this.body.body, D = RAPIER.ColliderDesc;
+    const floor = this.w.createCollider(D.heightfield(2, 2, new Float32Array(9), { x: 20, y: 1, z: 20 }));
+    const wall = this.w.createCollider(D.cuboid(4, 4, 1).setTranslation(0, 0, -4));
+    const other = this.makeBody(0.86, 0.58, 2, 1250);
+    b.setTranslation({ x: 0, y: 0, z: 0 }, true);
+    other.body.setTranslation({ x: 0.5, y: 0, z: 5 }, true);
+    for (let i = 0; i < 60; i++) {
+      if (i % 20 === 0) b.setLinvel({ x: 1, y: 0, z: i === 20 ? 15 : -15 }, true);
+      this.w.step();
+      this.w.contactPairsWith(this.body.col, () => {});
+    }
+    this.w.removeRigidBody(other.body);
+    this.w.removeCollider(floor, false);
+    this.w.removeCollider(wall, false);
   }
 
   makeBody(hw, hh, hl, mass, ccd = false) {
@@ -67,17 +106,88 @@ export class RapierVehicle extends VehiclePhysics {
 
   resetPose(x, z, yaw) {
     super.resetPose(x, z, yaw);
-    if (this.body) this.place(x, z, yaw);
+    if (!this.lean) return;
+    this.rest();
+    this.lay(1);
   }
 
-  place(x, z, yaw) {
+  // --- gliding: no Rapier ---
+
+  // The car lies on the ground: its height and slope come from the four wheels
+  lay(k) {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    const w = MY_CAR.hw * 0.86, l = MY_CAR.hl * 0.65;
+    const at = (r, f) => this.getHeightAt(this.x + c * r - s * f, this.z - s * r - c * f);
+    const a = at(-w, l), b = at(w, l), d = at(-w, -l), e = at(w, -l);
+    const n = this.lean;
+    n.pitch += (Math.atan((a + b - d - e) / (4 * l)) - n.pitch) * k;
+    n.roll += (Math.atan((b + e - a - d) / (4 * w)) - n.roll) * k;
+    const y = (a + b + d + e) / 4;
+    this.y = k < 1 && Math.abs(this.last.y - y) < 0.5 ? this.last.y + (y - this.last.y) * k : y;
+    // turned by yaw, then pitch, then roll
+    const cy = Math.cos(this.yaw / 2), sy = Math.sin(this.yaw / 2), cp = Math.cos(n.pitch / 2), sp = Math.sin(n.pitch / 2), cr = Math.cos(n.roll / 2), sr = Math.sin(n.roll / 2);
+    this.quat = { x: cy * sp * cr + sy * cp * sr, y: sy * cp * cr - cy * sp * sr, z: cy * cp * sr - sy * sp * cr, w: cy * cp * cr + sy * sp * sr };
+  }
+
+  glide(dt, input) {
+    this.last.y = this.y;
+    const out = super.step(dt, input);
+    this.lay(Math.min(1, dt * 22));
+    this.rise = clamp((this.y - this.last.y) / Math.max(dt, 0.001), -6, 6);
+    return out;
+  }
+
+  // The slope is already in the quaternion
+  finish(dt, input, d, impact) {
+    this.turning = d.yawRate;
+    return super.finish(dt, input, d, impact, 0);
+  }
+
+  // Rapier takes the car exactly as it is
+  wake() {
     const b = this.body.body;
-    b.setTranslation({ x, y: this.getHeightAt(x, z), z }, true);
-    b.setRotation(turned(yaw), true);
-    b.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    b.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    this.daze = this.hit = this.upside = 0;
+    b.setEnabled(true);
+    b.setTranslation({ x: this.x, y: this.y, z: this.z }, true);
+    b.setRotation(this.quat, true);
+    b.setLinvel({ x: this.vx, y: this.rise || 0, z: this.vz }, true);
+    b.setAngvel({ x: 0, y: this.turning || 0, z: 0 }, true);
+    this.awake = true;
+    this.quiet = 0;
     this.readBack();
+  }
+
+  // Rapier lets go of the car
+  rest() {
+    this.awake = false;
+    this.daze = this.hit = this.hitAge = this.upside = this.quiet = this.rise = this.turning = 0;
+    this.last = { x: this.x, y: this.y, z: this.z, vx: this.vx, vz: this.vz };
+    if (this.body) this.body.body.setEnabled(false);
+  }
+
+  settle() {
+    const f = spin(this.quat, { x: 0, y: 0, z: -1 }), r = spin(this.quat, { x: 1, y: 0, z: 0 });
+    this.lean.pitch = Math.asin(clamp(f.y, -1, 1));
+    this.lean.roll = Math.asin(clamp(r.y / Math.max(0.1, Math.cos(this.lean.pitch)), -1, 1));
+    const rise = this.body.body.linvel().y, turning = this.body.body.angvel().y;
+    this.rest();
+    this.rise = rise;
+    this.turning = turning;
+  }
+
+  // Is there anything the car could touch in the next moments?
+  danger(dt) {
+    for (const v of this.loose) if (v.loose.body.isEnabled()) return true;
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw), ahead = dt * 1.8;
+    const hw = MY_CAR.hw + 0.3 + Math.abs(this.vx * c - this.vz * s) * ahead;
+    const hl = MY_CAR.hl + 0.3 + Math.abs(this.vx * s + this.vz * c) * ahead;
+    const me = { x: this.x, z: this.z, yaw: this.yaw, hw, hl };
+    const r = Math.hypot(hw, hl);
+    for (const b of this.near) {
+      const dx = b.x - this.x, dz = b.z - this.z, far = r + b.radius;
+      if (dx * dx + dz * dz > far * far) continue;
+      if (carContact(me, { x: b.x, z: b.z, yaw: Math.atan2(b.sin, b.cos), hw: b.hx, hl: b.hz })) return true;
+    }
+    return false;
   }
 
   readBack() {
@@ -90,7 +200,7 @@ export class RapierVehicle extends VehiclePhysics {
     this.vx = v.x;
     this.vz = v.z;
     this.yaw = yawOf(this.quat);
-    this.last = { x: this.x, z: this.z, vx: this.vx, vz: this.vz };
+    this.last = { x: this.x, y: this.y, z: this.z, vx: this.vx, vz: this.vz };
   }
 
   // Other parts of the game (people, players online) may have pushed the 207 since the last step
@@ -102,7 +212,7 @@ export class RapierVehicle extends VehiclePhysics {
 
   // --- what surrounds the car ---
 
-  updateSurroundings() {
+  updateGround() {
     if (!this.ground || Math.max(Math.abs(this.x - this.gx), Math.abs(this.z - this.gz)) > 14) {
       if (this.ground) this.w.removeCollider(this.ground, false);
       const step = PATCH / CELLS;
@@ -121,28 +231,38 @@ export class RapierVehicle extends VehiclePhysics {
           .setFriction(0.6)
       );
     }
-    if (this.wx === undefined || Math.hypot(this.x - this.wx, this.z - this.wz) > 6) {
-      this.wx = this.x;
-      this.wz = this.z;
-      const near = this.city.collidersNear(this.x, this.z);
-      for (const [rec, col] of this.walls) {
-        if (near.has(rec)) continue;
-        this.w.removeCollider(col, false);
-        this.walls.delete(rec);
-      }
-      for (const rec of near) {
-        if (this.walls.has(rec)) continue;
-        this.walls.set(
-          rec,
-          this.w.createCollider(
-            RAPIER.ColliderDesc.cuboid(rec.hx, 12, rec.hz)
-              .setTranslation(rec.x, this.getHeightAt(rec.x, rec.z), rec.z)
-              .setRotation(turned(Math.atan2(rec.sin, rec.cos)))
-              .setFriction(0.25)
-              .setRestitution(0.1)
-          )
-        );
-      }
+  }
+
+  lookAround() {
+    if (this.wx !== undefined && Math.hypot(this.x - this.wx, this.z - this.wz) <= 6) return;
+    this.wx = this.x;
+    this.wz = this.z;
+    this.near = this.city.collidersNear(this.x, this.z);
+    this.stale = true;
+  }
+
+  updateWalls() {
+    if (!this.stale) return;
+    this.stale = false;
+    const near = new Set();
+    for (const b of this.near) if (Math.hypot(b.x - this.x, b.z - this.z) < WALLS_AT + b.radius) near.add(b);
+    for (const [rec, col] of this.walls) {
+      if (near.has(rec)) continue;
+      this.w.removeCollider(col, false);
+      this.walls.delete(rec);
+    }
+    for (const rec of near) {
+      if (this.walls.has(rec)) continue;
+      this.walls.set(
+        rec,
+        this.w.createCollider(
+          RAPIER.ColliderDesc.cuboid(rec.hx, 12, rec.hz)
+            .setTranslation(rec.x, this.getHeightAt(rec.x, rec.z), rec.z)
+            .setRotation(turned(Math.atan2(rec.sin, rec.cos)))
+            .setFriction(0.25)
+            .setRestitution(0.1)
+        )
+      );
     }
   }
 
@@ -185,9 +305,9 @@ export class RapierVehicle extends VehiclePhysics {
     }
     for (const v of this.traffic.vehicles) {
       if (v.loose || !v.mesh.visible) continue;
-      const vx = -Math.sin(v.yaw) * v.v, vz = -Math.cos(v.yaw) * v.v;
       for (const m of movers) {
         if (Math.abs(v.x - m.x) + Math.abs(v.z - m.z) > 16 || Math.abs(m.y - v.y) > 3) continue;
+        const vx = -Math.sin(v.yaw) * v.v, vz = -Math.cos(v.yaw) * v.v;
         const reach = 0.06 + Math.hypot(m.vx - vx, m.vz - vz) * h * 1.6;
         const c = carContact({ ...m, hw: m.hw + reach, hl: m.hl + reach }, { x: v.x, z: v.z, yaw: v.yaw, hw: v.halfW, hl: v.len * 0.49 });
         if (!c) continue;
@@ -230,12 +350,19 @@ export class RapierVehicle extends VehiclePhysics {
   }
 
   readLoose(dt) {
+    // hit cars that already stopped do not need Rapier unless the 207 comes back
+    let moving = false;
+    for (const v of this.loose) if (v.loose.still < 1 && v.loose.body.isEnabled()) moving = true;
     for (const v of this.loose) {
       const o = v.loose, b = o.body;
-      const near = Math.max(Math.abs(v.x - this.gx), Math.abs(v.z - this.gz)) < AWAY;
+      const beside = Math.abs(v.x - this.x) + Math.abs(v.z - this.z) < 9 + Math.hypot(this.vx, this.vz) * 0.4 + v.len / 2;
+      const near = Math.max(Math.abs(v.x - this.gx), Math.abs(v.z - this.gz)) < AWAY && (moving || beside || o.still < 1);
       if (near !== b.isEnabled()) b.setEnabled(near);
       o.age += dt;
-      if (!near) continue;
+      if (!near) {
+        if (o.still >= 1) o.still += dt;
+        continue;
+      }
       const t = b.translation(), s = b.linvel(), q = b.rotation();
       v.x = t.x;
       v.y = t.y;
@@ -251,10 +378,22 @@ export class RapierVehicle extends VehiclePhysics {
   // --- one step of the game ---
 
   step(dt, input) {
-    this.takeOutsideChanges();
-    this.updateSurroundings();
-    const parts = Math.max(1, Math.ceil(dt / 0.0125));
+    if (!this.w) return this.glide(dt, input);
+    this.lookAround();
+    const parts = Math.max(1, Math.ceil(dt / 0.0175));
     const h = dt / parts;
+    if (!this.awake) {
+      this.loosenAhead(dt);
+      if (this.loose.size) {
+        this.updateGround();
+        this.readLoose(dt);
+      }
+      if (!this.danger(dt)) return this.glide(dt, input);
+      this.wake();
+    }
+    this.takeOutsideChanges();
+    this.updateGround();
+    this.updateWalls();
     let impact = 0, d = null;
     for (let i = 0; i < parts; i++) {
       this.loosenAhead(h);
@@ -267,7 +406,12 @@ export class RapierVehicle extends VehiclePhysics {
     const t = this.body.body.translation();
     this.upside = upOf(this.quat) < 0.35 && Math.hypot(this.vx, this.vz) < 1.5 ? this.upside + dt : 0;
     if (this.upside > 1.8 || t.y < this.getHeightAt(t.x, t.z) - 2) this.resetPose(this.x, this.z, this.yaw);
-    return this.finish(dt, input, d, impact, 0);
+    const out = this.finish(dt, input, d, impact);
+    if (!this.awake) return out;
+    const steady = !this.daze && !this.hit && upOf(this.quat) > 0.9 && Math.abs(t.y - this.getHeightAt(t.x, t.z)) < 0.12;
+    this.quiet = steady && !this.danger(dt) ? this.quiet + dt : 0;
+    if (this.quiet > CALM_AFTER) this.settle();
+    return out;
   }
 
   substep(h, input) {

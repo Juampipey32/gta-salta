@@ -10,7 +10,7 @@ import { createCrate } from "./cosalta.js";
 import { buildSaltaWorld } from "./world.js";
 import { decodeBuildings } from "./cityBuildings.js";
 import { loadTrees } from "./trees.js";
-import { VehiclePhysics } from "./vehiclePhysics.js";
+import { RapierVehicle, settleLoose } from "./crashPhysics.js";
 import { TrafficManager } from "./traffic.js";
 import { Menu, bindCover, fillHints } from "./menu.js";
 import { shortName } from "./citymap.js";
@@ -425,15 +425,8 @@ class GameApp {
     this.peugeot = createPeugeot207(this.textures.plate);
     this.scene.add(this.peugeot.group);
 
-    const rapier = new URLSearchParams(location.search).has("rapier") && (await import("./crashPhysics.js"));
     const sp = this.world.spawnCarPos;
-    this.carPhys = rapier ? await rapier.RapierVehicle.create(sp.x, sp.z, sp.yaw, this.world) : new VehiclePhysics(
-      this.world.spawnCarPos.x,
-      this.world.spawnCarPos.z,
-      this.world.spawnCarPos.yaw,
-      this.world.getHeightAt,
-      this.world.resolveBuildingCollision
-    );
+    this.carPhys = new RapierVehicle(sp.x, sp.z, sp.yaw, this.world);
 
     // Player Character
     this.character = createPlayerCharacter();
@@ -457,11 +450,7 @@ class GameApp {
       quality: this.qualityKey,
     });
     await step("Colgando los carteles", 71);
-    if (rapier) {
-      this.carPhys.traffic = this.traffic;
-      this.traffic.crash = this.carPhys;
-      this.traffic.settleLoose = rapier.settleLoose;
-    }
+    this.loads.push(this.carPhys.load(this.traffic, settleLoose).catch((e) => console.warn("Choques con peso no cargaron", e)));
     this.signs = new StreetSigns({ scene: this.scene, renderer: this.renderer, world: this.world, graph: this.traffic.graph });
     this.minimap = new Minimap($("minimap-canvas"), this.worldData);
 
@@ -1866,8 +1855,7 @@ class GameApp {
 
     // Sync Peugeot 207 visual transform + wheels + suspension
     this.peugeot.group.position.set(this.carPhys.x, this.carPhys.y, this.carPhys.z);
-    this.peugeot.group.rotation.y = this.carPhys.yaw;
-    if (this.carPhys.quat) this.peugeot.group.quaternion.copy(this.carPhys.quat);
+    this.peugeot.group.quaternion.copy(this.carPhys.quat);
     this.peugeot.updateVisuals(
       this.carPhys.steerAngle,
       this.carPhys.wheelSpin,
