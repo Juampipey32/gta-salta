@@ -313,7 +313,8 @@ export function createCityBuildings({ scene, data, getHeightAt, isHeroZone, dist
   };
 
   // --- streaming ---
-  let range = 950;
+  let base = 950, reach = 1;
+  let range = base;
   const all = [...tiles.values()];
   const drop = (t) => {
     for (const m of t.meshes) {
@@ -328,7 +329,13 @@ export function createCityBuildings({ scene, data, getHeightAt, isHeroZone, dist
     frontHouses,
     // geometry range by quality; `d` is the street detail distance (900 / 650 / 420)
     setDetailDistance(d) {
-      range = d < 500 ? 480 : d < 700 ? 850 : 1250;
+      base = d < 500 ? 480 : d < 700 ? 850 : 1250;
+      range = base * reach;
+    },
+    // seen from high up it takes more city: `k` times the usual distance
+    setReach(k) {
+      reach = k;
+      range = base * reach;
     },
     // the blocks around the player at once, the rest one tile per frame, nearest first
     update(px, pz) {

@@ -5,6 +5,7 @@ import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
 import { buildPlaza, plazaGround, PLAZA_NAME, PLAZA_EDGE, PLAZA_ARRIVAL, BANDSTAND_CLEAR } from "./plaza9julio.js";
+import { buildSanBernardo, refineSummit, shapeSummit, SB_CLEAR, SUMMIT_ARRIVAL, TELEFERICO_ARRIVAL } from "./sanBernardo.js";
 import { buildCosalta, COSALTA_ARRIVAL, COSALTA_GATE, COSALTA_YARD } from "./cosalta.js";
 import { buildPlazaMonuments, PLAZA_CLEAR, PLAZA_COLLIDERS, CATEDRAL_ARRIVAL, CABILDO_ARRIVAL } from "./plaza9.js";
 import { buildSanFrancisco, SF_CLEAR, SF_COLLIDERS, SF_ARRIVAL } from "./sanFrancisco.js";
@@ -231,7 +232,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   const routePts = worldData.route.pts;
 
   // --- 1. Terrain Height Interpolator ---
-  const getHeightAt = (x, z) => {
+  const rawHeightAt = (x, z) => {
     const u = Math.max(0, Math.min(1, (x - elev.minX) / (elev.maxX - elev.minX)));
     const v = Math.max(0, Math.min(1, (elev.maxZ - z) / (elev.maxZ - elev.minZ)));
     const fc = u * (elev.cols - 1);
@@ -250,6 +251,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     const h1 = h01 + (h11 - h01) * tc;
     return h0 + (h1 - h0) * tr;
   };
+  // the top of Cerro San Bernardo has its own shape
+  const getHeightAt = (x, z) => shapeSummit(x, z, rawHeightAt(x, z));
 
   // Rotonda de Tres Cerritos: worked out first so the shelters and the ring get their own look
   const tcPlan = planTresCerritos(worldData, getHeightAt);
@@ -269,28 +272,28 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   const cPeak = new THREE.Color(0x75523b);
   const tmpColor = new THREE.Color();
 
-  for (let i = 0; i < posAttr.count; i++) {
-    const vx = posAttr.getX(i);
-    const vz = posAttr.getZ(i);
-    const h = getHeightAt(vx, vz);
-    posAttr.setY(i, h - 0.14);
-
+  const paintGround = (h) => {
     if (h < 40) {
       // dry, dusty urban ground (Salta's lots are dirt and gravel, not lawn)
       tmpColor.copy(cUrban).lerp(cValley, Math.max(0, (h - 26) / 14));
     } else if (h < 50) {
       tmpColor.copy(cValley).lerp(cHill, (h - 40) / 10 * 0.5);
-    } else if (h < 135) {
-      tmpColor.copy(cHill).lerp(cPeak, (h - 28) / 150);
     } else {
-      tmpColor.copy(cHill).lerp(cPeak, 0.72);
+      tmpColor.copy(cHill).lerp(cPeak, Math.min(0.3, (h - 28) / 220)); // the hills east of Salta are green
     }
+    return tmpColor;
+  };
+  for (let i = 0; i < posAttr.count; i++) {
+    const h = getHeightAt(posAttr.getX(i), posAttr.getZ(i));
+    posAttr.setY(i, h - 0.14);
+    paintGround(h);
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
     colors[i * 3 + 2] = tmpColor.b;
   }
   terrainGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
+  const summitGeo = refineSummit(terrainGeo, 112, 136, (x, z) => shapeSummit(x, z, rawHeightAt(x, z), true), paintGround);
 
   const terrainMesh = new THREE.Mesh(
     terrainGeo,
@@ -305,6 +308,9 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   );
   terrainMesh.receiveShadow = true;
   scene.add(terrainMesh);
+  const summitMesh = new THREE.Mesh(summitGeo, terrainMesh.material);
+  summitMesh.receiveShadow = true;
+  scene.add(summitMesh);
 
   // --- 3. Parks & Plazas ---
   const drapeOnGround = (geo) => {
@@ -845,7 +851,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
     { x: GUEMES.x, z: GUEMES.z, r: GUEMES.clear },
     ...SF_CLEAR,
-    { x: anchors.san_bernardo.x, z: anchors.san_bernardo.z, r: 65 },
+    ...SB_CLEAR,
     ...(tcPlan ? [tcPlan.zone] : []),
   ];
   const isHeroZone = (x, z, r = 0) =>
@@ -1263,78 +1269,20 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   gSpot.position.set(3, 11.5, -16);
   heroLights.push({ spot: gSpot, base: 0, nightAdd: 620 });
   guemes.group.add(gSpot);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e6257, roughness: 0.94 });
 
-  // 6C. CERRO SAN BERNARDO SUMMIT CROSS + ANIMATED TELEFÉRICO SAN BERNARDO
-  const sbX = anchors.san_bernardo.x;
-  const sbZ = anchors.san_bernardo.z;
-  const sbY = getHeightAt(sbX, sbZ);
-  const sbGroup = new THREE.Group();
-  sbGroup.position.set(sbX, sbY, sbZ);
-
-  const mirador = new THREE.Mesh(new THREE.CylinderGeometry(16, 20, 4.5, 18), rockMat);
-  mirador.position.y = 1.6;
-  const crossMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0xfff1cc,
-    emissiveIntensity: 2.2,
+  // 6C. Teleférico and the top of Cerro San Bernardo (js/sanBernardo.js)
+  const sanBernardo = buildSanBernardo(scene, getHeightAt, {
+    glowWhite: textures.glowWhite,
+    glowRed: textures.glowRed,
+    drape: drapeOnGround,
+    grass: textures.terrain.map,
+    blocked: (x, z, r) => isTooCloseToRoad(x, z, r - 3) || overlapsBuildingRect(x, z, r * 0.6, r * 0.6, 0),
   });
-  const crossV = new THREE.Mesh(new THREE.BoxGeometry(2.4, 28, 2.4), crossMat);
-  crossV.position.y = 17;
-  const crossH = new THREE.Mesh(new THREE.BoxGeometry(14, 2.2, 2.2), crossMat);
-  crossH.position.y = 24;
-  const crossGlow = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: textures.glowWhite,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-    })
-  );
-  crossGlow.position.set(0, 23, 0);
-  crossGlow.scale.set(52, 52, 1);
-
-  const radioTower = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.35, 1.5, 34, 8),
-    new THREE.MeshStandardMaterial({ color: 0xc93b2b, roughness: 0.55 })
-  );
-  radioTower.position.set(11, 18, -7);
-  const aviationBeacon = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: textures.glowRed,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-    })
-  );
-  aviationBeacon.position.set(11, 35.5, -7);
-  aviationBeacon.scale.set(14, 14, 1);
-
-  sbGroup.add(mirador, crossV, crossH, crossGlow, radioTower, aviationBeacon);
-  scene.add(sbGroup);
-  enableLandmarkShadows(sbGroup);
-
-  // Teleférico San Bernardo cableway descending from summit toward Parque San Martín
-  const tfStart = new THREE.Vector3(sbX - 18, sbY + 10, sbZ + 12);
-  const tfEndX = anchors.guemes.x - 160;
-  const tfEndZ = anchors.guemes.z + 240;
-  const tfEnd = new THREE.Vector3(tfEndX, getHeightAt(tfEndX, tfEndZ) + 14, tfEndZ);
-
-  const cableGeo = new THREE.BufferGeometry().setFromPoints([tfStart, tfEnd]);
-  scene.add(new THREE.Line(cableGeo, new THREE.LineBasicMaterial({ color: 0x22262e })));
-
-  const gondolas = [];
-  const gColors = [0xd93838, 0x2574c4, 0xe8a825, 0x2e995b];
-  for (let i = 0; i < 4; i++) {
-    const cab = new THREE.Mesh(
-      new THREE.BoxGeometry(2.8, 2.4, 2.8),
-      new THREE.MeshStandardMaterial({ color: gColors[i], roughness: 0.4, metalness: 0.3 })
-    );
-    scene.add(cab);
-    gondolas.push({ mesh: cab, offset: i * 0.25 });
-  }
+  for (const c of sanBernardo.colliders) registerBldCollision(c);
+  const sbSpot = heroSpot(0xffd9a0, 75);
+  sbSpot.position.set(...sanBernardo.light);
+  heroLights.push({ spot: sbSpot, base: 0, nightAdd: 620 });
+  scene.add(sbSpot);
 
   // 6D. Cosalta plant (js/cosalta.js), destination of mission 1
   let cosStreet = getStreetInfoAt(anchors.cosalta.x, anchors.cosalta.z);
@@ -1419,7 +1367,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   }
 
   if (plaza) treePositions.push(...plaza.trees);
-  treePositions.push(...cosalta.trees);
+  treePositions.push(...cosalta.trees, ...sanBernardo.trees);
 
   const dummy = new THREE.Object3D();
   // Blob trees stay as the instant fallback; js/trees.js swaps them for real trees once loaded.
@@ -1626,7 +1574,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
 
   return {
     getHeightAt,
-    getWalkHeightAt: (x, z) => plaza?.floorAt(x, z) ?? getHeightAt(x, z) + streets.walkOffsetAt(x, z),
+    getWalkHeightAt: (x, z) => sanBernardo.floorAt(x, z) ?? plaza?.floorAt(x, z) ?? getHeightAt(x, z) + streets.walkOffsetAt(x, z),
     streetStats: streets.stats,
     streetLamps: streets.lamps,
     getStreetInfoAt,
@@ -1643,6 +1591,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     missionTarget: { x: targetX, z: targetZ, y: targetY, radius: 6.5 },
     guemes,
     sanFrancisco,
+    teleferico: sanBernardo,
     plaza9,
     plaza,
     landmarks: {
@@ -1658,6 +1607,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
         yaw: getStreetInfoAt(anchors.centro.x, anchors.centro.z).yaw,
       },
       cosalta: COSALTA_ARRIVAL,
+      teleferico: TELEFERICO_ARRIVAL,
+      sanbernardo: SUMMIT_ARRIVAL,
     },
     setNightFactor(nightFactor) {
       for (const mat of Object.values(facadeMaterials)) {
@@ -1672,7 +1623,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       }
       for (const hl of heroLights) hl.intensity = hl.base + nightFactor * hl.nightAdd;
       if (heroLit) heroLight.intensity = heroLit.intensity;
-      crossGlow.material.opacity = 0.25 + nightFactor * 0.7;
+      sanBernardo.setNightFactor(nightFactor);
       streets.setNightFactor(nightFactor);
       facadeDetails.setNightFactor(nightFactor);
       tresCerritos?.setNightFactor(nightFactor);
@@ -1685,6 +1636,10 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       facadeDetails.setDetailDistance(d);
       city?.setDetailDistance(d);
     },
+    // 0 on the ground, 1 at the top of the hill: from up there the whole city has to be seen
+    setLift(k) {
+      city?.setReach(1 + k * 1.6);
+    },
     facadeStats: facadeDetails.count,
     rowHouses,
     city,
@@ -1695,17 +1650,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       tresCerritos?.update(timeSec, px, pz);
       plaza?.update(timeSec, px, pz);
       moveHeroLight(px, pz);
-      // Aviation strobe on Cerro San Bernardo antenna
-      aviationBeacon.visible = Math.sin(timeSec * 4.5) > 0.15;
-
-      // Animate Teleférico San Bernardo gondolas
-      for (const g of gondolas) {
-        const t = (timeSec * 0.018 + g.offset) % 1;
-        const ping = t < 0.5 ? t * 2 : (1 - t) * 2;
-        g.mesh.position.lerpVectors(tfStart, tfEnd, ping);
-        g.mesh.position.y -= 1.4;
-      }
-
+      sanBernardo.update(timeSec);
       guemes.update(timeSec, px, pz);
 
       // Cycle Salta traffic lights (12s cycle: 6s green, 1.5s yellow, 4.5s red)
