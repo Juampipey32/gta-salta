@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import "./shaderTweaks.js"; // before any material is compiled
 import { loadSaltaTextures, createEnvMap, loadHdriEnvironment } from "./textures.js";
 import { PostFX } from "./postfx.js";
 import { createSkySystem } from "./sky.js";
@@ -372,7 +373,7 @@ class GameApp {
     const q = QUALITY_SETTINGS[this.qualityKey];
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: this.qualityKey !== "low",
+      antialias: false, // postfx.js smooths the edges: here it would be done (and paid for) twice
       powerPreference: "high-performance",
     });
     // Asking for the errors of each shader makes the page wait for it: with ?shaders only
@@ -620,6 +621,11 @@ class GameApp {
 
   applyQuality(key) {
     this.qualityKey = key;
+    // See-through things with two faces are drawn in one go: in two, three.js sets their
+    // material up again twice per frame
+    this.scene.traverse((o) => {
+      if (o.isMesh) for (const m of [].concat(o.material)) if (m.transparent) m.forceSinglePass = true;
+    });
     this.trees?.setQuality(key);
     const q = QUALITY_SETTINGS[key] || QUALITY_SETTINGS.medium;
     this.renderScale.k = 1;

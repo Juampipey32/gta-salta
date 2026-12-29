@@ -60,6 +60,43 @@ function createFinalPass() {
   return pass;
 }
 
+// Smooths the edges of the finished picture (FXAA): looks for a jump in brightness and blends
+// along it. Much cheaper than MSAA and, unlike it, also works on the cut-out leaves.
+const createEdgePass = () =>
+  new FullScreenQuad(
+    new THREE.ShaderMaterial({
+      uniforms: { t: { value: null }, px: { value: new THREE.Vector2() } },
+      vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+      fragmentShader: /* glsl */ `
+        uniform sampler2D t;
+        uniform vec2 px;
+        varying vec2 vUv;
+        float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+        void main() {
+          vec3 m = texture2D(t, vUv).rgb;
+          float M = lum(m);
+          float nw = lum(texture2D(t, vUv + vec2(-0.5, -0.5) * px).rgb);
+          float ne = lum(texture2D(t, vUv + vec2(0.5, -0.5) * px).rgb);
+          float sw = lum(texture2D(t, vUv + vec2(-0.5, 0.5) * px).rgb);
+          float se = lum(texture2D(t, vUv + vec2(0.5, 0.5) * px).rgb);
+          float lo = min(M, min(min(nw, ne), min(sw, se)));
+          float hi = max(M, max(max(nw, ne), max(sw, se)));
+          gl_FragColor = vec4(m, 1.0);
+          if (hi - lo < max(0.035, hi * 0.1)) return; // flat area: nothing to smooth
+          vec2 d = vec2((sw + se) - (nw + ne), (nw + sw) - (ne + se));
+          float soft = max((nw + ne + sw + se) * 0.03, 0.008);
+          d = clamp(d / (min(abs(d.x), abs(d.y)) + soft), -6.0, 6.0) * px;
+          vec3 a = 0.5 * (texture2D(t, vUv - d / 6.0).rgb + texture2D(t, vUv + d / 6.0).rgb);
+          vec3 b = a * 0.5 + 0.25 * (texture2D(t, vUv - d * 0.5).rgb + texture2D(t, vUv + d * 0.5).rgb);
+          float B = lum(b);
+          gl_FragColor.rgb = B < lo || B > hi ? a : b;
+        }`,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    })
+  );
+
 // Per time-of-day look. Bloom threshold is in linear HDR units (before tone mapping),
 // so only the sun, headlights, street lamps and lit windows glow.
 export const GRADE_PRESETS = {
@@ -88,8 +125,8 @@ export const GRADE_PRESETS = {
 export const POSTFX_QUALITY = {
   // high: AO + bloom + grade, 4x MSAA
   high: { enabled: true, ao: true, bloom: true, msaa: 4 },
-  // medium: bloom + grade, 2x MSAA (no AO: it re-renders the scene for normals)
-  medium: { enabled: true, ao: false, bloom: true, msaa: 2 },
+  // medium: bloom + grade, edges smoothed at the end (no AO: it re-renders the scene for normals)
+  medium: { enabled: true, ao: false, bloom: true, msaa: 0, fxaa: true },
   // low: straight to screen, renderer tone mapping only
   low: { enabled: false, ao: false, bloom: false, msaa: 0 },
 };
@@ -166,6 +203,11 @@ export class PostFX {
     }
 
     this.gradePass = createFinalPass();
+    if (s.fxaa) {
+      this.graded = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }); // finished picture, 8 bits
+      this.edgeQuad = createEdgePass();
+      this.gradePass.renderToScreen = false;
+    }
     this.setSize(w, h);
     this.applyGrade(this.gradeKey);
   }
@@ -194,6 +236,10 @@ export class PostFX {
     const W = Math.max(2, Math.round(w * k));
     const H = Math.max(2, Math.round(h * k));
     this.target.setSize(W, H);
+    if (this.graded) {
+      this.graded.setSize(W, H);
+      this.edgeQuad.material.uniforms.px.value.set(1 / W, 1 / H);
+    }
     if (this.aoPass) {
       this.aoTarget.setSize(W, H);
       // soft shading: half size is enough
@@ -236,15 +282,22 @@ export class PostFX {
       this.gradePass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
     }
     this.gradePass.uniforms.uBloom.value = this.bloomPass ? 1 : 0;
-    this.gradePass.render(r, null, picture);
+    this.gradePass.render(r, this.graded, picture);
+    if (this.graded) {
+      this.edgeQuad.material.uniforms.t.value = this.graded.texture;
+      r.setRenderTarget(null);
+      this.edgeQuad.render(r);
+    }
     r.autoClear = autoClear;
   }
 
   dispose() {
-    for (const p of [this.aoPass, this.bloomPass, this.gradePass, this.target, this.aoTarget, this.small]) p?.dispose?.();
+    for (const p of [this.aoPass, this.bloomPass, this.gradePass, this.target, this.aoTarget, this.small, this.graded]) p?.dispose?.();
+    this.edgeQuad?.material.dispose();
+    this.edgeQuad?.dispose();
     this.copyQuad?.material.dispose();
     this.copyQuad?.dispose();
-    this.target = this.aoTarget = this.small = this.copyQuad = null;
+    this.target = this.aoTarget = this.small = this.copyQuad = this.graded = this.edgeQuad = null;
     this.aoPass = this.bloomPass = this.gradePass = null;
   }
 }
