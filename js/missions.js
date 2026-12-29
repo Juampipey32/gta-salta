@@ -7,6 +7,9 @@
 //   pace    average speed in m/s the clock allows for that leg; no pace = no hurry
 //   extra   seconds added on top (getting out, ringing the bell...)
 //   say     what is said when you get there
+//   get     what to do there on foot, if it is not handing something over
+// A mission with `cold` has no clock: the cargo warms up from `from` to `max` degrees in the time the
+// legs with a pace allow, and hits warm it up too. Each degree left at the end pays `perDegree`.
 // To add a mission, add an entry here: the GPS, markers, clock, pay and saving work on their own.
 
 export const TALLER = { at: [644, -1788], name: "Taller Reyes Católicos" };
@@ -28,6 +31,25 @@ export const MISSIONS = [
     ],
     steps: [{ at: "cosalta", label: "Cosalta", text: "Manejá hasta Cosalta, Los Lanceros 1450", pace: 15, extra: 20 }],
     end: "Llegaste al laburo en tu Peugeot 207 negro.",
+  },
+  {
+    id: "reparto",
+    title: "Reparto de Cosalta",
+    desc: "Cargá lácteos en la planta y repartilos en cuatro almacenes sin cortar la cadena de frío.",
+    needs: ["cosalta"],
+    start: "cosaltaPatio",
+    pay: 24000,
+    cargo: true,
+    cold: { from: 3, max: 10, perDegree: 1500 },
+    intro: "Encargado: «Tengo cuatro pedidos y el camión en el taller. ¿Te animás con el 207?»",
+    steps: [
+      { at: "cosaltaDeposito", foot: true, get: "cargá los cajones", label: "Depósito", text: "Cargá los cajones en el depósito", say: "Encargado: «Salen a 3 grados. Si pasan los 10, no te los recibe nadie»" },
+      { at: [-900, 2130], foot: true, label: "Almacén Arenales", text: "Primer pedido: el almacén de barrio Arenales", pace: 10, extra: 40, say: "Almacenera: «¡Por fin! Ya no me quedaba ni un sachet»" },
+      { at: [-594, 2470], foot: true, label: "Despensa Ceferino", text: "Segundo pedido: la despensa de Plaza Ceferino", pace: 10, extra: 35, say: "Despensero: «El dulce de leche no llega ni a la góndola»" },
+      { at: [207, 444], foot: true, label: "Kiosco del parque", text: "Tercer pedido: el kiosco del Parque San Martín", pace: 10, extra: 35, say: "Kiosquera: «Yogur para los changos que salen de la escuela»" },
+      { at: [-777, -429], foot: true, label: "Almacén Belgrano", text: "Último pedido: el almacén de Plaza Belgrano", pace: 10, extra: 35 },
+    ],
+    end: "Cuatro pedidos entregados y la cadena de frío intacta.",
   },
   {
     id: "remis",
@@ -173,6 +195,7 @@ export class MissionManager {
     this.fixed = {
       home: { ...world.spawnCarPos, foot: false },
       cosalta: { x: world.missionTarget.x, z: world.missionTarget.z, yaw: 0, foot: false },
+      ...world.cosaltaYard, // cosaltaPatio, cosaltaDeposito
     };
     this.active = null;
     this.starts = new Map(MISSIONS.map((m) => [m.id, this.place(m.start)]));
@@ -215,7 +238,11 @@ export class MissionManager {
       pay,
       i: 0,
       timeLeft: steps[0].time,
-      timed: steps[0].time > 0,
+      timed: !def.cold && steps[0].time > 0,
+      temp: def.cold?.from,
+      warming: def.cold ? (def.cold.max - def.cold.from) / steps.reduce((t, s) => t + s.time, 0) : 0,
+      health,
+      loaded: false, // the cargo is in the car
       late: false,
       elapsed: 0,
       healthStart: health,
@@ -254,6 +281,12 @@ export class MissionManager {
     if (a.def.fragile && a.healthStart - c.health > a.def.fragile) {
       return this.fail("La imagen se rompió con los golpes.");
     }
+    if (a.def.cold && this.step.time) {
+      a.temp += a.warming * dt + Math.max(0, a.health - c.health) * 0.06;
+      a.loaded ||= c.inCar;
+      if (a.temp >= a.def.cold.max) return this.fail("Se cortó la cadena de frío: los lácteos pasaron los 10 grados.");
+    }
+    a.health = c.health;
     if (a.timed) {
       a.timeLeft -= dt;
       if (a.timeLeft <= 0) {
@@ -289,14 +322,15 @@ export class MissionManager {
     if (a.i < a.steps.length) {
       const next = this.step;
       a.timeLeft += next.time;
-      a.timed = a.timed || next.time > 0;
+      a.timed = !a.def.cold && (a.timed || next.time > 0);
       if (done.say) this.host.toast?.(done.say, 4200);
       this.host.step?.();
       return;
     }
     this.active = null;
     const lost = Math.max(0, a.healthStart - c.health);
-    const bonus = a.late ? 0 : Math.round((a.timeLeft * a.def.timeRate) / 100) * 100;
+    const cold = a.def.cold;
+    const bonus = cold ? Math.round(((cold.max - a.temp) * cold.perDegree) / 100) * 100 : a.late ? 0 : Math.round((a.timeLeft * a.def.timeRate) / 100) * 100;
     const base = a.late ? Math.round(a.pay / 2) : a.pay;
     const fine = Math.min(base, Math.round(lost * 0.6) * 100);
     const total = base + bonus - fine;
@@ -310,6 +344,7 @@ export class MissionManager {
       def: a.def,
       elapsed: a.elapsed,
       topSpeed: a.topSpeed,
+      temp: a.temp,
       health: c.health,
       base,
       bonus,
@@ -320,13 +355,21 @@ export class MissionManager {
     });
   }
 
+  // On foot with a crate in the arms: from the plant to the car, and from the car to each shop
+  carrying(c) {
+    const a = this.active;
+    if (!a?.def.cargo || c.inCar || !this.step.time) return false;
+    return !a.loaded || Math.hypot(c.x - this.step.pos.x, c.z - this.step.pos.z) < 45;
+  }
+
   // Objective line for the HUD
   objective(c) {
     const s = this.step;
     if (!s) return "Elegí una misión en el menú";
     if (!s.foot && !c.inCar) return "Subite al Peugeot 207 negro";
+    if (this.active.def.cargo && s.time && !this.active.loaded) return "Llevá los cajones al 207";
     const d = Math.hypot(c.x - s.pos.x, c.z - s.pos.z);
-    if (s.foot && c.inCar && d < 35) return `Estacioná, bajate del auto y entregá: ${s.label}`;
+    if (s.foot && c.inCar && d < 35) return `Estacioná, bajate del auto y ${s.get || `entregá: ${s.label}`}`;
     if (!s.foot && !s.pass && d < 14 && Math.abs(c.speed) > 2.2) return `Frená en el marcador: ${s.label}`;
     return s.text;
   }

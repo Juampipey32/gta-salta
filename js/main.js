@@ -5,6 +5,7 @@ import { createSkySystem } from "./sky.js";
 import { createPeugeot207 } from "./peugeot207.js";
 import { TouchControls } from "./touch.js";
 import { createPlayerCharacter } from "./character.js";
+import { createCrate } from "./cosalta.js";
 import { buildSaltaWorld } from "./world.js";
 import { decodeBuildings } from "./cityBuildings.js";
 import { loadTrees } from "./trees.js";
@@ -21,6 +22,8 @@ import { WorldMarkers } from "./markers.js";
 import { MISSIONS, TALLER, MissionManager, makeRide } from "./missions.js";
 import { Online, OnlineMenu } from "./online.js";
 import { Progress, UPGRADES, pesos, clock } from "./progress.js";
+
+const degrees = (t) => `${t.toFixed(1).replace(".", ",")} °C`;
 
 const $ = (id) => document.getElementById(id);
 
@@ -432,6 +435,8 @@ class GameApp {
     // Player Character
     this.character = createPlayerCharacter();
     this.scene.add(this.character.group);
+    this.crate = createCrate();
+    this.character.group.add(this.crate);
     // Realistic body + walk cycle stream in after start; the simple figure stays until then.
     this.loads = [];
     this.loads.push(this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err)));
@@ -1038,11 +1043,11 @@ class GameApp {
       $("res-stats").innerHTML =
         stat(r.record ? "Tiempo récord" : "Tiempo", clock(r.elapsed)) +
         stat("Estado del 207", `${Math.round(r.health)}%`) +
-        stat("Velocidad máxima", `${Math.round(r.topSpeed)} km/h`);
+        (r.def.cold ? stat("Llegó a", degrees(r.temp)) : stat("Velocidad máxima", `${Math.round(r.topSpeed)} km/h`));
       const line = (k, v, cls = "") => `<div class="${cls}"><span>${k}</span><span>${v}</span></div>`;
       $("res-pay").innerHTML =
         line("Pago", pesos(r.base)) +
-        (r.bonus ? line("Por llegar antes", `+ ${pesos(r.bonus)}`) : "") +
+        (r.bonus ? line(r.def.cold ? "Por llegar frío" : "Por llegar antes", `+ ${pesos(r.bonus)}`) : "") +
         (r.fine ? line("Golpes del 207", `− ${pesos(r.fine)}`) : "") +
         line("Cobrás", pesos(r.total), "total") +
         (r.unlocked.length ? line("Se abre", r.unlocked.map((m) => m.title).join(", ")) : "");
@@ -1565,6 +1570,8 @@ class GameApp {
       street: stInfo.name,
     };
     mm.update(dt, ctx);
+    this.crate.visible = mm.carrying(ctx);
+    this.character.setCarrying(this.crate.visible);
 
     // Out of missions a wrecked 207 gets towed and patched up, for a price
     if (!mm.active && this.carPhys.health <= 0) {
@@ -1595,12 +1602,17 @@ class GameApp {
     const hasRoute = !!this.guide.target;
     const distM = this.guide.remaining;
     $("hud-tag").textContent = a ? a.def.title : hasRoute ? "GPS" : this.freeRoam ? "Modo libre" : "Paseo libre";
-    $("hud-timer").hidden = !a?.timed;
-    if (a?.timed) {
+    const cold = a?.def.cold;
+    $("hud-timer").hidden = !a?.timed && !cold;
+    if (cold) {
+      $("hud-timer").textContent = degrees(a.temp);
+      $("hud-timer").classList.toggle("low", a.temp > cold.max - 2);
+    } else if (a?.timed) {
       $("hud-timer").textContent = clock(a.timeLeft);
       $("hud-timer").classList.toggle("low", a.timeLeft < 20);
     }
-    $("hud-dist").hidden = !hasRoute;
+    // carrying the crates to the car: the distance to the shop would mislead
+    $("hud-dist").hidden = !hasRoute || (this.crate.visible && !a.loaded);
     $("hud-dist").textContent = distM >= 1000 ? `${(distM / 1000).toFixed(1).replace(".", ",")} km` : `${Math.round(distM)} m`;
     $("hud-street").textContent = shortName(stInfo.name);
     const money = pesos(this.progress.money);

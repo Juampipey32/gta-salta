@@ -5,7 +5,7 @@ import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
 import { buildPlaza, plazaGround, PLAZA_NAME, PLAZA_EDGE, PLAZA_ARRIVAL, BANDSTAND_CLEAR } from "./plaza9julio.js";
-import { buildCosalta, COSALTA_ARRIVAL, COSALTA_GATE } from "./cosalta.js";
+import { buildCosalta, COSALTA_ARRIVAL, COSALTA_GATE, COSALTA_YARD } from "./cosalta.js";
 import { buildPlazaMonuments, PLAZA_CLEAR, PLAZA_COLLIDERS, CATEDRAL_ARRIVAL, CABILDO_ARRIVAL } from "./plaza9.js";
 import { buildSanFrancisco, SF_CLEAR, SF_COLLIDERS, SF_ARRIVAL } from "./sanFrancisco.js";
 
@@ -1639,6 +1639,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     },
     spawnCarPos,
     spawnPlayerPos,
+    cosaltaYard: COSALTA_YARD,
     missionTarget: { x: targetX, z: targetZ, y: targetY, radius: 6.5 },
     guemes,
     sanFrancisco,

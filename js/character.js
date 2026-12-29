@@ -655,13 +655,19 @@ export function createPlayerCharacter() {
     actions.jog.syncWith(actions.walk);
 
     let spine = null;
-    model.traverse((o) => { if (o.isBone && o.name === "spine_03") spine = o; });
+    const arm = {};
+    model.traverse((o) => {
+      if (!o.isBone) return;
+      if (o.name === "spine_03") spine = o;
+      if (/^(upperarm|lowerarm|hand)_r$/.test(o.name)) arm[o.name.slice(0, -2)] = o;
+    });
 
     body.visible = false;
     root.add(model);
-    real = { model, mixer, actions, spine, w: { idle: 1, walk: 0, jog: 0 }, breath: 0 };
+    real = { model, mixer, actions, spine, arm: arm.hand ? arm : null, w: { idle: 1, walk: 0, jog: 0 }, breath: 0 };
   }
 
+  let carrying = false;
   function updateRealistic(dt, speed, isGrounded, running) {
     const r = real;
     const moving = speed > 0.25;
@@ -679,16 +685,44 @@ export function createPlayerCharacter() {
     // The mixer skips bones whose pose did not change, so last frame's lean has to come off first
     // or it piles up while standing still
     if (r.spine && r.spineBase) r.spine.quaternion.copy(r.spineBase);
+    if (r.armBase) {
+      r.arm.upperarm.quaternion.copy(r.armBase[0]);
+      r.arm.lowerarm.quaternion.copy(r.armBase[1]);
+      r.armBase = null;
+    }
     r.mixer.update(dt);
     if (r.spine) r.spineBase = (r.spineBase || new THREE.Quaternion()).copy(r.spine.quaternion);
     // lean into a run, breathe when still (applied after the mixer)
     r.breath += dt;
     if (r.spine) r.spine.rotateX((running && moving ? 0.12 : 0.02) * (r.w.jog + r.w.walk * 0.3) + Math.sin(r.breath * 1.9) * 0.012 * r.w.idle);
+    if (carrying && r.arm) {
+      r.armBase = [r.arm.upperarm.quaternion.clone(), r.arm.lowerarm.quaternion.clone()];
+      aim(r.arm.upperarm, r.arm.lowerarm, 0.62, -0.3, -0.72);
+      aim(r.arm.lowerarm, r.arm.hand, 0.12, 0.92, 0.38);
+    }
+  }
+
+  // Turns a bone so its child ends up in that direction, seen from the character (right, up, back)
+  const from = new THREE.Vector3();
+  const to = new THREE.Vector3();
+  const qa = new THREE.Quaternion();
+  const qb = new THREE.Quaternion();
+  function aim(bone, child, x, y, z) {
+    child.updateWorldMatrix(true, false);
+    to.setFromMatrixPosition(bone.matrixWorld);
+    from.setFromMatrixPosition(child.matrixWorld).sub(to).normalize();
+    to.set(x, y, z).normalize().applyQuaternion(root.getWorldQuaternion(qa));
+    qb.setFromUnitVectors(from, to).multiply(bone.getWorldQuaternion(qa));
+    bone.quaternion.copy(bone.parent.getWorldQuaternion(qa).invert().multiply(qb));
   }
 
   return {
     group: root,
     loadRealistic,
+    // something on the right shoulder: that arm goes up to hold it
+    setCarrying(on) {
+      carrying = on;
+    },
     get isRealistic() {
       return !!real;
     },
