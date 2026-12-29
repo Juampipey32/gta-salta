@@ -4,6 +4,7 @@ import { buildFacadeDetails } from "./facades.js";
 import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
+import { buildPlaza, plazaGround, PLAZA_NAME, PLAZA_EDGE, PLAZA_ARRIVAL, BANDSTAND_CLEAR } from "./plaza9julio.js";
 import { buildPlazaMonuments, PLAZA_CLEAR, PLAZA_COLLIDERS, CATEDRAL_ARRIVAL, CABILDO_ARRIVAL } from "./plaza9.js";
 import { buildSanFrancisco, SF_CLEAR, SF_COLLIDERS, SF_ARRIVAL } from "./sanFrancisco.js";
 
@@ -355,8 +356,9 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   };
   const parkGeos = [];
   const parkPolys = [];
+  let plazaFloor = null; // Plaza 9 de Julio has its own floor
   for (const park of worldData.parks || []) {
-    const pts = park.pts;
+    let pts = park.pts;
     if (pts.length < 3) continue;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of pts) {
@@ -367,12 +369,17 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     }
     parkPolys.push({ pts, minX, maxX, minZ, maxZ });
     if (maxX - minX > 700 || maxZ - minZ > 700) continue;
+    if (park.name === PLAZA_NAME) pts = PLAZA_EDGE;
     const shape = new THREE.Shape();
     shape.moveTo(pts[0][0], -pts[0][1]);
     for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], -pts[i][1]);
     shape.closePath();
     const g = new THREE.ShapeGeometry(shape);
     g.rotateX(-Math.PI / 2);
+    if (park.name === PLAZA_NAME) {
+      if (maxX - minX > 60) scene.add((plazaFloor = plazaGround(drapeOnGround(g), pts, textures.terrain.map)));
+      continue; // the small one is the ring walk inside it
+    }
     // split big triangles and follow the ground at every vertex, so a sloped plaza
     // neither covers the street beside it nor sinks under the terrain
     parkGeos.push(drapeOnGround(g));
@@ -832,6 +839,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
 
   const heroExclusions = [
     ...PLAZA_CLEAR,
+    BANDSTAND_CLEAR,
     { x: anchors.home.x, z: anchors.home.z, r: 36 },
     { x: anchors.cosalta.x, z: anchors.cosalta.z, r: 62 },
     { x: GUEMES.x, z: GUEMES.z, r: GUEMES.clear },
@@ -1246,7 +1254,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   const guemes = buildGuemes(scene, getHeightAt, createFlagTexture);
   const sanFrancisco = buildSanFrancisco(scene, getHeightAt);
   const plaza9 = buildPlazaMonuments(scene, getHeightAt);
-  for (const c of [...GUEMES_COLLIDERS, ...SF_COLLIDERS, ...PLAZA_COLLIDERS]) registerBldCollision(c);
+  const plaza = plazaFloor && buildPlaza(scene, plazaFloor, getHeightAt, createFlagTexture);
+  for (const c of [...(plaza?.colliders || []), ...GUEMES_COLLIDERS, ...SF_COLLIDERS, ...PLAZA_COLLIDERS]) registerBldCollision(c);
 
   // Warm monument uplights
   const gSpot = heroSpot(0xffcf88, 55);
@@ -1534,6 +1543,8 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     treePositions.push({ x: tx, z: tz, y: getHeightAt(tx, tz), kind: "green", scale: 1.05 + ((a * 3) % 4) * 0.14 });
   }
 
+  if (plaza) treePositions.push(...plaza.trees);
+
   const dummy = new THREE.Object3D();
   // Blob trees stay as the instant fallback; js/trees.js swaps them for real trees once loaded.
   const blobTreeMeshes = [];
@@ -1740,7 +1751,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
 
   return {
     getHeightAt,
-    getWalkHeightAt: (x, z) => getHeightAt(x, z) + streets.walkOffsetAt(x, z),
+    getWalkHeightAt: (x, z) => plaza?.floorAt(x, z) ?? getHeightAt(x, z) + streets.walkOffsetAt(x, z),
     streetStats: streets.stats,
     streetLamps: streets.lamps,
     getStreetInfoAt,
@@ -1757,12 +1768,14 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     guemes,
     sanFrancisco,
     plaza9,
+    plaza,
     landmarks: {
       home: { x: spawnCarPos.x, z: spawnCarPos.z, yaw: startYaw },
       guemes: GUEMES_ARRIVAL,
       sanfrancisco: SF_ARRIVAL,
       catedral: CATEDRAL_ARRIVAL,
       cabildo: CABILDO_ARRIVAL,
+      plaza: PLAZA_ARRIVAL,
       centro: {
         x: getStreetInfoAt(anchors.centro.x, anchors.centro.z).x,
         z: getStreetInfoAt(anchors.centro.x, anchors.centro.z).z,
@@ -1793,6 +1806,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       tresCerritos?.setNightFactor(nightFactor);
       sanFrancisco.setNightFactor(nightFactor);
       plaza9.setNightFactor(nightFactor);
+      plaza?.setNightFactor(nightFactor);
     },
     setDetailDistance(d) {
       streets.setDetailDistance(d);
@@ -1807,6 +1821,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       city?.update(px, pz);
       facadeDetails.updateVisibility(px, pz);
       tresCerritos?.update(timeSec, px, pz);
+      plaza?.update(timeSec, px, pz);
       moveHeroLight(px, pz);
       // Aviation strobe on Cerro San Bernardo antenna
       aviationBeacon.visible = Math.sin(timeSec * 4.5) > 0.15;

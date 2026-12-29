@@ -40,3 +40,9 @@ Su ubicación es la de OpenStreetMap, en Caseros y Córdoba.
 python tools/monumentos/san_francisco.py san-francisco-sin-comprimir.glb
 npx gltfpack -i san-francisco-sin-comprimir.glb -o assets/monumentos/san-francisco.glb -cc -kn -km -kv -vp 15
 ```
+
+## Plaza 9 de Julio
+
+`plaza9-bronces.glb` y `plaza9-piezas.glb`: monumento a Arenales, fuente, glorieta, faroles, bancos, rejas y palmeras.
+Hechos con código propio (`tools/monumentos/plaza9julio.py`), mirando fotos de la plaza solo como referencia.
+Los caminos, la fuente, el monumento y la glorieta están donde los ubica OpenStreetMap (© colaboradores de OpenStreetMap, ODbL).

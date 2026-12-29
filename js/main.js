@@ -437,6 +437,7 @@ class GameApp {
     this.loads.push(this.character.loadRealistic().catch((err) => console.warn("Personaje realista no cargó:", err)));
     this.loads.push(this.loadRealTrees());
     this.loads.push(this.world.plaza9.load().catch((e) => console.warn("Catedral y Cabildo no cargaron", e)));
+    if (this.world.plaza) this.loads.push(this.world.plaza.load().catch((e) => console.warn("Plaza 9 de Julio no cargó", e)));
     this.loads.push(this.world.guemes.load().catch((e) => console.warn("Güemes no cargó", e)));
     this.loads.push(this.world.sanFrancisco.load().catch((e) => console.warn("San Francisco no cargó", e)));
 
@@ -1119,6 +1120,7 @@ class GameApp {
       sanfrancisco: "Iglesia San Francisco",
       catedral: "Catedral Basílica",
       cabildo: "Cabildo",
+      plaza: "Plaza 9 de Julio",
       cosalta: "Cosalta, Los Lanceros 1450",
     };
     this.showToast(labels[landmarkKey] || landmarkKey, 3000);
