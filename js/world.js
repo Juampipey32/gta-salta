@@ -5,6 +5,7 @@ import { createCityBuildings, footprintColliders } from "./cityBuildings.js";
 import { planTresCerritos, buildTresCerritos } from "./plazaTresCerritos.js";
 import { buildGuemes, GUEMES, GUEMES_ARRIVAL, GUEMES_COLLIDERS } from "./guemes.js";
 import { buildPlaza, plazaGround, PLAZA_NAME, PLAZA_EDGE, PLAZA_ARRIVAL, BANDSTAND_CLEAR } from "./plaza9julio.js";
+import { buildCosalta, COSALTA_ARRIVAL, COSALTA_GATE } from "./cosalta.js";
 import { buildPlazaMonuments, PLAZA_CLEAR, PLAZA_COLLIDERS, CATEDRAL_ARRIVAL, CABILDO_ARRIVAL } from "./plaza9.js";
 import { buildSanFrancisco, SF_CLEAR, SF_COLLIDERS, SF_ARRIVAL } from "./sanFrancisco.js";
 
@@ -1335,13 +1336,13 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     gondolas.push({ mesh: cab, offset: i * 0.25 });
   }
 
-  // 6D. PLANTA COSALTA (LOS LANCEROS 1450) — MISSION 1 DESTINATION
+  // 6D. Cosalta plant (js/cosalta.js), destination of mission 1
   let cosStreet = getStreetInfoAt(anchors.cosalta.x, anchors.cosalta.z);
   {
     let bestD = Infinity;
     for (const seg of roadSegments) {
       if (!(seg.name || "").includes("Los Lanceros")) continue;
-      const res = pointSegDistSq(anchors.cosalta.x, anchors.cosalta.z, seg.ax, seg.az, seg.bx, seg.bz);
+      const res = pointSegDistSq(COSALTA_GATE.x, COSALTA_GATE.z, seg.ax, seg.az, seg.bx, seg.bz);
       if (res.distSq < bestD) {
         bestD = res.distSq;
         cosStreet = {
@@ -1353,138 +1354,12 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
       }
     }
   }
-  const cosPerpX = Math.cos(cosStreet.yaw);
-  const cosPerpZ = -Math.sin(cosStreet.yaw);
-  const dotSide = (anchors.cosalta.x - cosStreet.x) * cosPerpX + (anchors.cosalta.z - cosStreet.z) * cosPerpZ;
-  const cosSide = dotSide >= 0 ? 1 : -1;
-
-  const cosX = cosStreet.x + cosPerpX * cosSide * 25;
-  const cosZ = cosStreet.z + cosPerpZ * cosSide * 25;
-  const cosY = getHeightAt(cosX, cosZ);
-
-  const cosGroup = new THREE.Group();
-  cosGroup.position.set(cosX, cosY, cosZ);
-  cosGroup.rotation.y = cosStreet.yaw + (cosSide > 0 ? Math.PI : 0);
-
-  const cosWallMat = new THREE.MeshStandardMaterial({
-    map: textures.facades.industrial.map,
-    normalMap: textures.facades.industrial.normalMap,
-    emissiveMap: textures.facades.industrial.emissiveMap,
-    emissive: new THREE.Color(0xcce4ff),
-    emissiveIntensity: 0.35,
-    roughness: 0.55,
-    metalness: 0.25,
-  });
-  const cosBlueMat = new THREE.MeshStandardMaterial({ color: 0x0c4594, roughness: 0.4, metalness: 0.3 });
-  const stainlessMat = new THREE.MeshStandardMaterial({ color: 0xd4dde8, metalness: 0.92, roughness: 0.16 });
-  const yellowSafeMat = new THREE.MeshStandardMaterial({ color: 0xf4bd22, roughness: 0.5 });
-
-  // Main dairy processing plant + rooftop monitor
-  const hall = new THREE.Mesh(new THREE.BoxGeometry(24, 10.2, 38), cosWallMat);
-  hall.position.set(-4, 5.1, 0);
-  hall.castShadow = true;
-  hall.receiveShadow = true;
-  const roofMonitor = new THREE.Mesh(new THREE.BoxGeometry(10, 2.2, 30), cosWallMat);
-  roofMonitor.position.set(-4, 11.2, 0);
-  cosGroup.add(hall, roofMonitor);
-
-  // Illuminated rooftop COSALTA mega-billboard facing Los Lanceros (+X local)
-  const cosSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.65, 5.4, 24),
-    new THREE.MeshStandardMaterial({
-      map: textures.cosaltaSign,
-      emissiveMap: textures.cosaltaSign,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.55,
-      roughness: 0.3,
-    })
-  );
-  cosSign.position.set(8.2, 12.2, 0);
-  cosGroup.add(cosSign);
-
-  // Loading dock bays + yellow bollards
-  for (let b = -1; b <= 1; b++) {
-    const dockDoor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.25, 4.4, 5.4),
-      new THREE.MeshStandardMaterial({ color: 0x333c48, metalness: 0.5, roughness: 0.5 })
-    );
-    dockDoor.position.set(8.1, 2.4, b * 10);
-    const bolL = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.1, 8), yellowSafeMat);
-    bolL.position.set(8.8, 0.55, b * 10 - 3.1);
-    const bolR = bolL.clone();
-    bolR.position.z = b * 10 + 3.1;
-    cosGroup.add(dockDoor, bolL, bolR);
-  }
-
-  // 4 Stainless Steel Dairy Silos + overhead transfer pipe bridge
-  for (let i = 0; i < 4; i++) {
-    const sz = -23.5 - i * 5.1;
-    const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 2.25, 14.5, 20), stainlessMat);
-    silo.position.set(-1.5, 7.25, sz);
-    const dome = new THREE.Mesh(new THREE.ConeGeometry(2.25, 1.9, 20), stainlessMat);
-    dome.position.set(-1.5, 15.45, sz);
-    cosGroup.add(silo, dome);
-  }
-  const pipeBridge = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 22, 10), stainlessMat);
-  pipeBridge.rotation.x = Math.PI / 2;
-  pipeBridge.position.set(-1.5, 13.8, -28);
-  cosGroup.add(pipeBridge);
-
-  // Guardhouse + Animated Red/White Barrier Gate Arm!
-  const guardHouse = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.2, 4.4), cosBlueMat);
-  guardHouse.position.set(14.5, 1.6, 10.5);
-  const guardWin = new THREE.Mesh(
-    new THREE.BoxGeometry(3.9, 1.1, 2.6),
-    new THREE.MeshStandardMaterial({ color: 0x162436, emissive: 0xffe099, emissiveIntensity: 0.7 })
-  );
-  guardWin.position.set(14.5, 2.1, 10.5);
-
-  const barrierPivot = new THREE.Group();
-  barrierPivot.position.set(15.2, 1.25, 8.0);
-  const barrierArm = new THREE.Mesh(
-    new THREE.BoxGeometry(0.14, 0.14, 7.4),
-    new THREE.MeshStandardMaterial({ color: 0xe63939, roughness: 0.4 })
-  );
-  barrierArm.position.set(0, 0, -3.7);
-  const barrierStripe = new THREE.Mesh(
-    new THREE.BoxGeometry(0.16, 0.15, 1.2),
-    new THREE.MeshStandardMaterial({ color: 0xffffff })
-  );
-  barrierStripe.position.set(0, 0, -2.0);
-  const barrierStripe2 = barrierStripe.clone();
-  barrierStripe2.position.z = -5.2;
-  barrierPivot.add(barrierArm, barrierStripe, barrierStripe2);
-  cosGroup.add(guardHouse, guardWin, barrierPivot);
-
-  // LOS LANCEROS 1450 street sign + floodlight mast
-  const lancerosSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.15, 0.85, 2.2),
-    new THREE.MeshStandardMaterial({ map: textures.cosaltaStreetSign, roughness: 0.35 })
-  );
-  lancerosSign.position.set(16.2, 3.2, -9);
-  const lancerosPost = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.4, 8), ironMat);
-  lancerosPost.position.set(16.2, 1.7, -9);
-  const yard = new THREE.Mesh(
-    new THREE.BoxGeometry(34, 0.25, 48),
-    new THREE.MeshStandardMaterial({ color: 0x383d46, roughness: 0.88 })
-  );
-  yard.position.set(2, 0.05, 0);
+  const cosalta = buildCosalta(scene, getHeightAt, drapeOnGround);
+  for (const c of cosalta.colliders) registerBldCollision(c);
   const cosLight = heroSpot(0xd9ecff, 60);
-  cosLight.position.set(12, 12, 0);
-  heroLights.push({ spot: cosLight, base: 18, nightAdd: 50 });
-
-  cosGroup.add(lancerosSign, lancerosPost, yard, cosLight);
-  scene.add(cosGroup);
-  enableLandmarkShadows(cosGroup);
-  registerBldCollision({
-    x: cosX + cosPerpX * cosSide * 4,
-    z: cosZ + cosPerpZ * cosSide * 4,
-    hx: 12,
-    hz: 19,
-    cos: Math.cos(cosGroup.rotation.y),
-    sin: Math.sin(cosGroup.rotation.y),
-    radius: 23,
-  });
+  cosLight.position.copy(cosalta.light);
+  heroLights.push({ spot: cosLight, base: 0, nightAdd: 260 });
+  scene.add(cosLight);
 
   // Mission 1 target, right in front of Cosalta gate on Los Lanceros
   const targetX = cosStreet.x;
@@ -1544,6 +1419,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   }
 
   if (plaza) treePositions.push(...plaza.trees);
+  treePositions.push(...cosalta.trees);
 
   const dummy = new THREE.Object3D();
   // Blob trees stay as the instant fallback; js/trees.js swaps them for real trees once loaded.
@@ -1747,7 +1623,6 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     yaw: startYaw,
   };
 
-  let barrierOpen = 0;
 
   return {
     getHeightAt,
@@ -1781,18 +1656,14 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
         z: getStreetInfoAt(anchors.centro.x, anchors.centro.z).z,
         yaw: getStreetInfoAt(anchors.centro.x, anchors.centro.z).yaw,
       },
-      cosalta: {
-        x: targetX + Math.sin(cosStreet.yaw) * 36,
-        z: targetZ + Math.cos(cosStreet.yaw) * 36,
-        yaw: cosStreet.yaw,
-      },
+      cosalta: COSALTA_ARRIVAL,
     },
     setNightFactor(nightFactor) {
       for (const mat of Object.values(facadeMaterials)) {
         mat.emissiveIntensity = 0.08 + nightFactor * 1.15;
       }
       chaletPbrMat.emissiveIntensity = 0.15 + nightFactor * 1.1;
-      cosWallMat.emissiveIntensity = 0.1 + nightFactor * 0.9;
+      cosalta.setNightFactor(nightFactor);
       if (bulbMat) bulbMat.emissiveIntensity = 0.25 + nightFactor * 2.4;
       for (const s of lampHalos) {
         s.visible = nightFactor > 0.2;
@@ -1844,11 +1715,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
         tl.redSpr.visible = c >= 7.5;
       }
 
-      // Automatically raise Cosalta security barrier gate when Peugeot 207 approaches!
-      const distGate = Math.hypot(px - targetX, pz - targetZ);
-      const wantOpen = distGate < 26 ? 1 : 0;
-      barrierOpen += (wantOpen - barrierOpen) * 0.08;
-      barrierPivot.rotation.x = barrierOpen * 1.32;
+      cosalta.update(px, pz);
     },
   };
 }

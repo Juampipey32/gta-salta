@@ -70,9 +70,7 @@ export function loadSaltaTextures(maxAnisotropy = 4) {
     facades,
     terracotta,
     terrain,
-    cosaltaSign: createCosaltaSignTexture(),
     homeSign: createStreetSignTexture("Los Azahares", "69"),
-    cosaltaStreetSign: createStreetSignTexture("Los Lanceros", "1450"),
     guemesSign: createStreetSignTexture("Paseo Güemes", "Monumento"),
     plate: createPlateTexture("AB 207 SA"),
     glowWarm: createGlowSpriteTexture(255, 206, 128),
@@ -109,52 +107,6 @@ function createContactShadowTex() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 256);
   return new THREE.CanvasTexture(c);
-}
-
-export function createCosaltaSignTexture() {
-  const c = makeCanvas(1024, 256);
-  const ctx = c.getContext("2d");
-
-  const grad = ctx.createLinearGradient(0, 0, 1024, 256);
-  grad.addColorStop(0, "#082557");
-  grad.addColorStop(0.5, "#1454b2");
-  grad.addColorStop(1, "#082557");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1024, 256);
-
-  // Glossy milk wave
-  ctx.fillStyle = "#f7fbff";
-  ctx.beginPath();
-  ctx.moveTo(0, 196);
-  ctx.bezierCurveTo(280, 162, 640, 232, 1024, 184);
-  ctx.lineTo(1024, 256);
-  ctx.lineTo(0, 256);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = "#f6c945";
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 1004, 236);
-
-  ctx.textAlign = "center";
-  ctx.shadowColor = "rgba(0,0,0,0.45)";
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "900 108px Archivo, 'Arial Black', sans-serif";
-  ctx.fillText("COSALTA", 512, 124);
-  ctx.shadowBlur = 0;
-
-  ctx.fillStyle = "#ffe066";
-  ctx.font = "700 29px Archivo, Arial, sans-serif";
-  ctx.fillText("COOPERATIVA SALTEÑA DE TAMBEROS · LÁCTEOS DE SALTA", 512, 168);
-
-  ctx.fillStyle = "#082557";
-  ctx.font = "800 28px Archivo, Arial, sans-serif";
-  ctx.fillText("PLANTA INDUSTRIAL · LOS LANCEROS 1450", 512, 234);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 export function createStreetSignTexture(streetName, numberText = "") {

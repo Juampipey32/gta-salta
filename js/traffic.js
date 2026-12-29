@@ -1,3 +1,4 @@
+import { drawCosaltaLogo } from "./cosalta.js";
 import * as THREE from "../vendor/three.module.min.js";
 import { mergeGeometries } from "../vendor/jsm/utils/BufferGeometryUtils.js";
 import { buildRoadGraph, buildSignalVisuals } from "./roadgraph.js";
@@ -26,19 +27,11 @@ function makeCosaltaSideTex() {
   c.width = 512;
   c.height = 192;
   const ctx = c.getContext("2d");
-  ctx.fillStyle = "#f7fbff";
+  ctx.fillStyle = "#f7f8f7";
   ctx.fillRect(0, 0, 512, 192);
-  ctx.fillStyle = "#0e499c";
-  ctx.fillRect(0, 118, 512, 48);
-  ctx.fillStyle = "#48a2eb";
-  ctx.fillRect(0, 166, 512, 14);
-  ctx.fillStyle = "#0e499c";
-  ctx.font = "900 72px Archivo, 'Arial Black', sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText("COSALTA", 256, 86);
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "700 22px sans-serif";
-  ctx.fillText("LÁCTEOS DE SALTA", 256, 150);
+  ctx.fillStyle = "#0994d6";
+  ctx.fillRect(0, 172, 512, 20);
+  drawCosaltaLogo(ctx, 256, 86, 320);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -273,7 +266,7 @@ const PRESETS = [
   ["sedan", 0x24506b],
   ["pickup", 0x5d6068],
   ["hatch", 0x2b2f36],
-  ["cosalta_truck", 0x144996],
+  ["cosalta_truck", 0xf2f4f5],
 ];
 // before the Blender models load (or if they fail) the new types fall back to the old shapes
 const FALLBACK = { hatch: "sedan", suv: "pickup" };
