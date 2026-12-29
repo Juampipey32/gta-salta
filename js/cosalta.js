@@ -13,6 +13,11 @@ const GATE = COSALTA_GATE;
 const world = (X, Z) => [GATE.x + X * C + Z * S, GATE.z - X * S + Z * C];
 // on Los Lanceros, with the gate and the tower ahead
 export const COSALTA_ARRIVAL = { x: world(8.8, -47)[0], z: world(8.8, -47)[1], yaw: 3.06 };
+// for the delivery mission: where the 207 waits in the yard, facing the gate, and where the crates are
+export const COSALTA_YARD = {
+  cosaltaPatio: { x: world(-20, 5)[0], z: world(-20, 5)[1], yaw: Math.atan2(-C, S), foot: false },
+  cosaltaDeposito: { x: world(-15.2, -7.2)[0], z: world(-15.2, -7.2)[1], yaw: 0, foot: true },
+};
 // side of Avenida Chile, which is not parallel to Los Lanceros
 const chile = (Z) => -82 - (Z + 48) * 0.559;
 const TOWER = [-31.5, 6.2];
@@ -73,6 +78,31 @@ function canvas(w, h, draw) {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+// a red crate of milk, carried on the right shoulder
+export function createCrate() {
+  const crate = new THREE.Group();
+  const red = new THREE.MeshStandardMaterial({ color: 0xcf2318, roughness: 0.7 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf2f3f1, roughness: 0.6 });
+  const box = (w, h, d, x, y, z, m) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    b.position.set(x, y, z);
+    b.castShadow = true;
+    crate.add(b);
+  };
+  box(0.5, 0.03, 0.36, 0, 0, 0, red);
+  for (const y of [0.07, 0.17, 0.26]) {
+    for (const s of [-1, 1]) {
+      box(0.5, 0.055, 0.02, 0, y, s * 0.17, red);
+      box(0.02, 0.055, 0.36, s * 0.24, y, 0, red);
+    }
+  }
+  for (let i = 0; i < 8; i++) box(0.09, 0.28, 0.12, -0.165 + (i % 4) * 0.11, 0.16, i < 4 ? -0.075 : 0.075, white);
+  crate.position.set(0.33, 1.47, 0);
+  crate.rotation.set(0, Math.PI / 2, 0);
+  crate.visible = false;
+  return crate;
 }
 
 export function buildCosalta(scene, getHeightAt, drape) {
