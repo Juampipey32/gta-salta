@@ -437,78 +437,98 @@ kbd {
 .res-pay .total { font-size: 22px; font-weight: 850; }
 .modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
 
-/* TOUCH CONTROLS */
-#touch-controls { position: fixed; inset: 0; pointer-events: none; }
-.touch-left-pad, .touch-right-pad { position: fixed; bottom: var(--bottom); display: flex; }
-.touch-left-pad { left: var(--left); gap: 10px; }
-.touch-right-pad { right: var(--right); flex-direction: column; align-items: flex-end; gap: 8px; }
-.t-steer, .t-pedal, .t-mini {
+/* TOUCH CONTROLS: see-through circles in an arc around the right thumb */
+#touch-controls { position: fixed; inset: 0; pointer-events: none; --line: rgba(255, 250, 240, 0.62); --glass: rgba(28, 21, 18, 0.46); }
+.t-btn {
+  position: absolute;
+  width: 62px;
+  height: 62px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  border-radius: 10px;
-  background: rgba(28, 21, 18, 0.66);
-  font-weight: 750;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  background: var(--glass);
+  color: var(--cal);
 }
-.t-steer { width: 72px; height: 72px; font-size: 24px; }
-.t-mini-row { display: flex; gap: 6px; }
-.t-mini { min-width: 48px; min-height: 46px; padding: 0 11px; font-size: 15px; }
-.t-pedal-row { display: flex; gap: 10px; align-items: flex-end; }
-/* gas at the right edge, brake beside it, drift over the brake */
-.t-pedals { display: grid; grid-template-columns: 80px 92px; grid-template-rows: 48px 80px; gap: 8px; pointer-events: auto; }
-.t-pedals .t-pedal { width: auto; height: auto; pointer-events: none !important; /* the block itself listens */ }
-.t-pedals .drift { grid-area: 1 / 1; }
-.t-pedals .brake { grid-area: 2 / 1; }
-.t-pedals .gas { grid-area: 1 / 2 / 3 / 3; }
-.t-pedal { width: 84px; height: 78px; flex-direction: column; font-size: 15px; font-stretch: 88%; }
-.t-pedal.gas { background: rgba(0, 102, 58, 0.8); }
-.t-pedal.brake { background: rgba(179, 18, 42, 0.76); }
-.t-pedal.enter { width: 96px; background: var(--vial); color: var(--noche); }
-.t-steer.pressed, .t-pedal.pressed { background: var(--vial); color: var(--noche); transform: scale(0.96); }
+.t-btn svg { display: block; width: 28px; height: 28px; }
+.t-btn em { display: none; font-size: 12px; font-style: normal; font-weight: 750; font-stretch: 85%; line-height: 1.1; }
+.named .t-btn em, .t-btn.act em { display: block; }
+.t-btn.pressed, .t-btn:active { background: var(--cal); color: var(--noche); transform: scale(0.95); }
+.t-btn.act { background: var(--vial); border-color: var(--cal); color: var(--noche); }
+
+.t-pedals { position: fixed; right: var(--right); bottom: var(--bottom); width: 204px; height: 158px; pointer-events: auto; touch-action: none; }
+.t-pedals .t-btn { pointer-events: none !important; /* the block itself listens */ }
+.t-pedals .gas { right: 8px; bottom: 6px; width: 94px; height: 94px; background: rgba(0, 102, 58, 0.62); }
+.t-pedals .brake { right: 114px; bottom: 4px; width: 78px; height: 78px; background: rgba(179, 18, 42, 0.58); }
+.t-pedals .drift { right: 98px; bottom: 88px; }
+.t-pedals .gas svg { width: 42px; height: 42px; }
+.t-pedals .brake svg { width: 36px; height: 36px; }
+#touch-drive:not(.with-wheel) .t-pedals .t-btn.pressed { background: var(--cal); }
+.horn, .exit, .jump, .enter { position: fixed; }
+.horn { right: calc(var(--right) + 22px); bottom: calc(var(--bottom) + 112px); width: 48px; height: 48px; }
+.horn svg { width: 22px; height: 22px; }
+.exit { right: calc(var(--right) + 14px); bottom: calc(var(--bottom) + 170px); width: 64px; height: 64px; }
+.enter { right: calc(var(--right) + 8px); bottom: calc(var(--bottom) + 6px); width: 94px; height: 94px; }
+.enter svg { width: 38px; height: 38px; }
+.enter em { font-size: 14px; }
+.jump { right: calc(var(--right) + 114px); bottom: calc(var(--bottom) + 4px); width: 78px; height: 78px; }
 
 /* The thumb areas are much bigger than what is drawn */
 .steer-zone, .joy-zone { position: fixed; left: 0; bottom: 0; width: 46vw; height: 52vh; pointer-events: auto; touch-action: none; }
-.steer-track {
+.stick {
   position: absolute;
-  left: max(16px, env(safe-area-inset-left));
-  bottom: max(22px, env(safe-area-inset-bottom));
-  width: 160px;
-  height: 64px;
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-radius: 32px;
-  background: rgba(28, 21, 18, 0.6);
-}
-.steer-track i { font-style: normal; font-size: 13px; opacity: 0.7; }
-.steer-knob, .foot-joy-knob { border-radius: 50%; background: var(--vial); }
-.steer-knob { width: 52px; height: 52px; }
-.steer-zone.active .steer-track, .foot-joy.active { box-shadow: 0 0 0 3px var(--vial); }
-.foot-joy {
-  position: absolute;
-  left: max(18px, env(safe-area-inset-left));
-  bottom: max(18px, env(safe-area-inset-bottom));
-  width: 116px;
-  height: 116px;
+  left: calc(var(--left) + 12px);
+  bottom: calc(var(--bottom) + 6px);
+  width: 128px;
+  height: 128px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 2px solid var(--line);
   border-radius: 50%;
-  background: rgba(28, 21, 18, 0.56);
+  background: rgba(28, 21, 18, 0.34);
 }
-.foot-joy.run { box-shadow: 0 0 0 4px var(--ruta-luz); }
-.foot-joy-knob { width: 48px; height: 48px; }
+.stick i { position: absolute; left: 8px; font-size: 12px; font-style: normal; opacity: 0.8; }
+.stick i + i { left: auto; right: 8px; }
+.stick.active { border-color: var(--cal); background: var(--glass); }
+.stick.run { border-color: var(--ruta-luz); }
+.knob { position: relative; width: 54px; height: 54px; border-radius: 50%; background: rgba(255, 250, 240, 0.9); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); }
+.steer-arrows { position: fixed; left: var(--left); bottom: var(--bottom); display: flex; gap: 14px; }
+.steer-arrows .t-btn { position: static; width: 78px; height: 78px; font-size: 24px; }
 
-/* With touch controls the pedals take the lower right corner: speed goes up, small */
-.touch .cluster { position: static; width: auto; height: auto; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; background: rgba(28, 21, 18, 0.86); pointer-events: none; }
-.touch .cluster > svg { display: none; }
+/* The other way to steer: a wheel and two metal pedals */
+.wheel { position: absolute; left: calc(var(--left) + 4px); bottom: calc(var(--bottom) + 2px); width: 168px; height: 168px; opacity: 0.86; }
+.wheel.active { opacity: 1; }
+.wheel svg { display: block; width: 100%; height: 100%; transition: transform 0.18s ease-out; }
+.wheel.active svg { transition: none; }
+.wheel .rim { fill: rgba(28, 21, 18, 0.28); stroke: rgba(28, 21, 18, 0.86); stroke-width: 22; }
+.wheel .edge { fill: none; stroke: var(--line); stroke-width: 2; }
+.wheel .spokes { fill: rgba(28, 21, 18, 0.86); }
+.wheel .hub { fill: var(--noche-3); stroke: var(--line); stroke-width: 2; }
+.wheel .mark { fill: var(--vial); }
+.with-wheel .t-pedals { width: 212px; height: 176px; }
+.with-wheel .gas, .with-wheel .brake { border-radius: 12px; background: repeating-linear-gradient(#111 0 7px, transparent 7px 25px) center / 62% 57px no-repeat, linear-gradient(#5b5d60, #2c2d30); opacity: 0.88; }
+.with-wheel .gas { width: 70px; height: 136px; background-size: 62% 107px, auto; }
+.with-wheel .brake { right: 90px; width: 94px; height: 84px; }
+.with-wheel .t-pedals .t-btn.pressed { filter: brightness(1.7); }
+.with-wheel .t-pedals .drift.pressed { filter: none; }
+.with-wheel .gas svg, .with-wheel .brake svg { display: none; }
+.with-wheel .gas em, .with-wheel .brake em { padding: 3px 5px; border-radius: 4px; background: var(--noche); }
+.with-wheel .drift { right: 106px; bottom: 102px; }
+.with-wheel .horn { right: calc(var(--right) + 19px); bottom: calc(var(--bottom) + 152px); }
+.with-wheel .exit { right: calc(var(--right) + 105px); bottom: calc(var(--bottom) + 174px); }
+
+/* With touch controls the speed goes between the two thumbs */
+.touch .cluster { position: fixed; top: auto; right: auto; left: 50%; bottom: var(--bottom); width: auto; height: auto; transform: translateX(-50%); display: grid; grid-template-columns: auto auto auto; justify-content: center; align-items: baseline; column-gap: 5px; background: none; text-shadow: 0 1px 4px #000; pointer-events: none; }
+.touch .cluster > svg, .touch .health-wrap [data-ico] { display: none; }
 .touch .cluster > *, .touch #hud-gear, .touch .health-wrap { position: static; transform: none; }
-.touch .cluster > b { font-size: 26px; }
-.touch .cluster { position: fixed; top: calc(var(--top) + 90px); right: var(--right); bottom: auto; }
-.touch .health-bar { width: 44px; }
+.touch .cluster > b { font-size: 36px; line-height: 1; }
+.touch .health-wrap { grid-column: 1 / -1; justify-self: center; margin-top: 4px; }
+.touch .health-bar { width: 86px; }
 .touch .toast-banner { bottom: auto; top: calc(var(--top) + 86px); }
+.touch .hud-prompt { bottom: calc(var(--bottom) + 66px); }
 
 /* PHONE UPRIGHT */
 @media (max-width: 720px) {
@@ -518,7 +538,13 @@ kbd {
   .route-main { font-size: 16px; }
   .touch .toast-banner { top: calc(var(--top) + 222px); width: max-content; }
   .chat-feed { top: calc(var(--top) + 270px); }
-  .hud-prompt { bottom: 250px; width: max-content; font-size: 16px; }
+  .hud-prompt, .touch .hud-prompt { bottom: 274px; width: max-content; font-size: 16px; }
+  .touch .cluster { left: calc(var(--left) + 16px); bottom: calc(var(--bottom) + 138px); transform: none; }
+  .touch:has(.with-wheel) .cluster { bottom: calc(var(--bottom) + 160px); }
+  .steer-arrows { gap: 8px; }
+  .steer-arrows .t-btn { width: 66px; height: 66px; }
+  .stick { left: var(--left); width: 118px; height: 118px; }
+  .wheel { left: 6px; width: 146px; height: 146px; }
   .desktop-hints { display: none; }
 
   .cover-bg { background-color: var(--noche); background-size: auto 64%; background-position: 76% top; }
@@ -548,9 +574,9 @@ kbd {
   #hud-dist { font-size: 18px; }
   .hud-money { font-size: 22px; }
   .hud-buttons .icon-btn { height: 42px; min-width: 42px; }
-  .touch .cluster { top: calc(var(--top) + 76px); }
   .steer-zone, .joy-zone { height: 62vh; }
   .hud-prompt { bottom: 14px; max-width: calc(100vw - 440px); font-size: 15px; }
+  .touch .hud-prompt { bottom: calc(var(--bottom) + 62px); }
   .touch .toast-banner { top: calc(var(--top) + 74px); max-width: calc(100vw - 340px); font-size: 14px; }
   .chat-feed { top: calc(var(--top) + 124px); width: min(260px, 34vw); }
   .chat-feed div:nth-last-child(n + 4) { display: none; }

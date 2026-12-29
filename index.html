@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23b3122a'/%3E%3Crect x='5' width='4' height='32' fill='%231c1512'/%3E%3Crect x='23' width='4' height='32' fill='%231c1512'/%3E%3C/svg%3E">
   <link rel="preload" href="./assets/fuentes/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/cover_salta.webp" as="image">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <canvas id="world" aria-label="Mundo 3D de Salta Capital"></canvas>
@@ -125,40 +125,37 @@
       <!-- Driving Touch Controls -->
       <div id="touch-drive">
         <div id="steer-zone" class="steer-zone">
-          <div class="steer-track"><i>◀</i><div id="steer-knob" class="steer-knob"></div><i>▶</i></div>
-        </div>
-        <div id="steer-arrows" class="touch-left-pad" hidden>
-          <button id="t-left" class="t-steer" aria-label="Doblar a la izquierda">◀</button>
-          <button id="t-right" class="t-steer" aria-label="Doblar a la derecha">▶</button>
-        </div>
-        <div class="touch-right-pad">
-          <div class="t-mini-row">
-            <button id="t-exit" class="t-mini"><i data-ico="car-front"></i>Bajar</button>
-            <button id="t-cam" class="t-mini" aria-label="Cambiar cámara"><i data-ico="video"></i></button>
-            <button id="t-lights" class="t-mini" aria-label="Luces"><i data-ico="lightbulb"></i></button>
-            <button id="t-horn" class="t-mini" aria-label="Bocina"><i data-ico="megaphone"></i></button>
-          </div>
-          <div id="t-pedals" class="t-pedals">
-            <button id="t-drift" class="t-pedal drift">Drift</button>
-            <button id="t-brake" class="t-pedal brake">Freno</button>
-            <button id="t-gas" class="t-pedal gas">Acelerar</button>
+          <div id="steer-stick" class="stick"><i>◀</i><i>▶</i><div id="steer-knob" class="knob"></div></div>
+          <div id="steer-wheel" class="wheel" hidden>
+            <svg id="wheel-turn" viewBox="0 0 200 200" aria-hidden="true">
+              <circle class="rim" cx="100" cy="100" r="86"/>
+              <circle class="edge" cx="100" cy="100" r="97"/>
+              <path class="spokes" d="M26 92h50l8-8h32l8 8h50v18h-46l-10 14v50H82v-50l-10-14H26z"/>
+              <circle class="hub" cx="100" cy="103" r="15"/>
+              <rect class="mark" x="93" y="3" width="14" height="22" rx="3"/>
+            </svg>
           </div>
         </div>
+        <div id="steer-arrows" class="steer-arrows" hidden>
+          <button id="t-left" class="t-btn" aria-label="Doblar a la izquierda">◀</button>
+          <button id="t-right" class="t-btn" aria-label="Doblar a la derecha">▶</button>
+        </div>
+        <div id="t-pedals" class="t-pedals">
+          <button id="t-drift" class="t-btn drift" aria-label="Freno de mano"><i data-ico="handbrake"></i><em>Drift</em></button>
+          <button id="t-brake" class="t-btn brake" aria-label="Freno y marcha atrás"><i data-ico="pedal-brake"></i><em>Freno</em></button>
+          <button id="t-gas" class="t-btn gas" aria-label="Acelerar"><i data-ico="pedal-gas"></i><em>Acelerar</em></button>
+        </div>
+        <button id="t-horn" class="t-btn horn" aria-label="Bocina"><i data-ico="megaphone"></i></button>
+        <button id="t-exit" class="t-btn act exit"><i data-ico="car-front"></i><em>Bajar</em></button>
       </div>
 
       <!-- On-Foot Touch Controls -->
       <div id="touch-foot" hidden>
         <div id="joy-zone" class="joy-zone">
-          <div id="foot-joy" class="foot-joy">
-            <div id="foot-joy-knob" class="foot-joy-knob"></div>
-          </div>
+          <div id="foot-joy" class="stick"><div id="foot-joy-knob" class="knob"></div></div>
         </div>
-        <div class="touch-right-pad">
-          <div class="t-pedal-row">
-            <button id="t-jump" class="t-pedal">Saltar</button>
-            <button id="t-enter" class="t-pedal enter" hidden><i data-ico="car-front"></i>Subir</button>
-          </div>
-        </div>
+        <button id="t-jump" class="t-btn jump" aria-label="Saltar"><i data-ico="arrow-up"></i><em>Saltar</em></button>
+        <button id="t-enter" class="t-btn act enter" hidden><i data-ico="car-front"></i><em>Subir</em></button>
       </div>
     </div>
   </div>
@@ -200,8 +197,10 @@
         <label class="set-row"><span>Volumen</span><input id="vol-range" type="range" min="0" max="1" step="0.05"></label>
         <div class="set-row"><span>Radio</span><div class="seg" id="radio-seg"></div></div>
         <label class="set-row"><span>Sensibilidad de la cámara</span><input id="sens-range" type="range" min="0.2" max="3" step="0.1"></label>
+        <div class="set-row"><span>Cámara</span><div class="seg"><button type="button" data-cam="0">Cerca</button><button type="button" data-cam="1">Lejos</button><button type="button" data-cam="2">Capot</button></div></div>
+        <div class="set-row"><span>Luces del 207</span><div class="seg"><button type="button" data-lights="1">Prendidas</button><button type="button" data-lights="0">Apagadas</button></div></div>
         <div class="set-row"><span>Controles en pantalla</span><div class="seg"><button type="button" data-touch="1">Mostrar</button><button type="button" data-touch="0">Ocultar</button></div></div>
-        <div class="set-row"><span>Dirección táctil</span><div class="seg"><button type="button" data-steer="deslizar">Deslizar</button><button type="button" data-steer="flechas">Flechas</button></div></div>
+        <div class="set-row"><span>Dirección táctil</span><div class="seg"><button type="button" data-steer="palanca">Palanca</button><button type="button" data-steer="volante">Volante</button><button type="button" data-steer="flechas">Flechas</button></div></div>
         <div class="set-actions">
           <button id="btn-fullscreen" class="btn"><i data-ico="maximize"></i>Pantalla completa</button>
           <button id="btn-restart" class="btn"><i data-ico="house"></i>Volver a casa</button>
@@ -245,6 +244,6 @@
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
-  <script type="module" src="./js/main.js?v=27"></script>
+  <script type="module" src="./js/main.js?v=28"></script>
 </body>
 </html>

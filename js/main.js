@@ -658,11 +658,25 @@ class GameApp {
     $("cluster").hidden = !this.inCar;
     const hints = $("desktop-hints");
     hints.hidden = this.touchEnabled;
-    if (this.touchEnabled) return;
+    if (this.touchEnabled) {
+      this.nameButtons();
+      return;
+    }
     fillHints(this.inCar);
     hints.classList.remove("off");
     clearTimeout(this.hintTimer);
     this.hintTimer = setTimeout(() => hints.classList.add("off"), 12000);
+  }
+
+  // The touch buttons only have a drawing: their names show the first times, for a while
+  nameButtons() {
+    const side = this.inCar ? "car" : "foot";
+    this.named = this.named || {};
+    if (this.named[side] || $("hud").hidden) return;
+    this.named[side] = true;
+    $("touch-controls").classList.add("named");
+    clearTimeout(this.namesTimer);
+    this.namesTimer = setTimeout(() => $("touch-controls").classList.remove("named"), 14000);
   }
 
   // Puts the player on foot next to the 207 at Los Azahares 69
@@ -1414,11 +1428,7 @@ class GameApp {
     // Touch buttons (wheel, pedals and joystick live in touch.js)
     $("t-exit").addEventListener("click", () => this.toggleVehicle());
     $("t-enter").addEventListener("click", () => this.toggleVehicle());
-    $("t-cam").addEventListener("click", () => {
-      this.camMode = (this.camMode + 1) % 3;
-    });
     $("t-horn").addEventListener("click", () => this.honk());
-    $("t-lights").addEventListener("click", () => this.peugeot.setLights(!this.peugeot.getLights()));
   }
 
   spawnSmoke(x, y, z) {
@@ -1542,6 +1552,7 @@ class GameApp {
     };
 
     const res = (this.lastDrive = this.carPhys.step(dt, input));
+    $("t-exit").hidden = Math.abs(this.carPhys.speed) > 1.5; // nobody gets out on the move
     if (res.impact > 4.5) {
       this.shake = Math.min(0.6, res.impact * 0.03);
       this.audio.playCrash(Math.min(1, res.impact / 20));
