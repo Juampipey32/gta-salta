@@ -41,9 +41,12 @@ const TOUCH_CONTROLS = {
     ["Subir", "Aparece cuando estás al lado del 207"],
   ],
   "Manejando": [
-    ["Pulgar izquierdo", "Deslizá para doblar"],
-    ["Pedales", "Podés pasar de uno a otro sin levantar el dedo"],
-    ["Drift", "Freno de mano. Entre Drift y Acelerar aprieta los dos"],
+    ["Pulgar izquierdo", "Deslizá para doblar. En Ajustes podés cambiar la palanca por un volante o por flechas"],
+    ["Verde", "Acelerar"],
+    ["Rojo", "Freno y marcha atrás. Podés pasar de un pedal a otro sin levantar el dedo"],
+    ["Freno de mano", "Para el drift. Entre este botón y el verde apretás los dos"],
+    ["Bajar", "Aparece cuando el auto está frenado"],
+    ["Cámara y luces", "Están en Ajustes"],
   ],
 };
 
@@ -247,6 +250,18 @@ export class Menu {
         this.syncSettings();
       })
     );
+    all("[data-cam]", (b) =>
+      b.addEventListener("click", () => {
+        a.camMode = +b.dataset.cam;
+        this.syncSettings();
+      })
+    );
+    all("[data-lights]", (b) =>
+      b.addEventListener("click", () => {
+        a.peugeot.setLights(b.dataset.lights === "1");
+        this.syncSettings();
+      })
+    );
     // iPhone has no full screen for pages: there the button stays hidden
     const full = $("btn-fullscreen");
     full.hidden = !document.fullscreenEnabled;
@@ -278,6 +293,8 @@ export class Menu {
     [...$("radio-seg").children].forEach((b, i) => b.classList.toggle("active", i === a.audio.radioStation));
     all("[data-touch]", (b) => b.classList.toggle("active", (b.dataset.touch === "1") === a.touchEnabled));
     all("[data-steer]", (b) => b.classList.toggle("active", b.dataset.steer === a.touch.steerMode));
+    all("[data-cam]", (b) => b.classList.toggle("active", +b.dataset.cam === a.camMode));
+    all("[data-lights]", (b) => b.classList.toggle("active", (b.dataset.lights === "1") === !!a.peugeot?.getLights()));
   }
 
   // --- controls ---

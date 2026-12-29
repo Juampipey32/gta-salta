@@ -1498,7 +1498,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   // Traffic lights now live in roadgraph.js (every signalled junction, synced with the cars)
   const trafficLights = [];
 
-  // Every solid box in the cells around a point (for the Rapier trial)
+  // Every solid box in the cells around a point (for crashPhysics.js)
   const collidersNear = (x, z) => {
     const gx = Math.floor(x / BLD_CELL), gz = Math.floor(z / BLD_CELL);
     const found = new Set();

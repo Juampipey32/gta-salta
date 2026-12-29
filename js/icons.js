@@ -1,5 +1,10 @@
 // Icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 const ICONS = {
+  // drawn for the touch controls, not from Lucide
+  "pedal-gas": `<rect x="8" y="2.5" width="8" height="19" rx="2.5"/><path d="M10.8 7h2.4M10.8 11h2.4M10.8 15h2.4"/>`,
+  "pedal-brake": `<rect x="3.5" y="6" width="17" height="10" rx="2.5"/><path d="M8 9.5v3M12 9.5v3M16 9.5v3M12 16v5"/>`,
+  "handbrake": `<circle cx="12" cy="12" r="6"/><path d="M12 9v3.4M12 15h.01M4.2 5.5a10 10 0 0 0 0 13M19.8 5.5a10 10 0 0 1 0 13"/>`,
+  "arrow-up": `<path d="M12 20V5M5 12l7-7 7 7"/>`,
   "menu": `<path d="M4 5h16"/> <path d="M4 12h16"/> <path d="M4 19h16"/>`,
   "users": `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/> <path d="M16 3.128a4 4 0 0 1 0 7.744"/> <path d="M22 21v-2a4 4 0 0 0-3-3.87"/> <circle cx="9" cy="7" r="4"/>`,
   "flag": `<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/>`,
