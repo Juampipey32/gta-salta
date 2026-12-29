@@ -1498,6 +1498,16 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
   // Traffic lights now live in roadgraph.js (every signalled junction, synced with the cars)
   const trafficLights = [];
 
+  // Every solid box in the cells around a point (for the Rapier trial)
+  const collidersNear = (x, z) => {
+    const gx = Math.floor(x / BLD_CELL), gz = Math.floor(z / BLD_CELL);
+    const found = new Set();
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) for (const b of buildingsInCell(`${gx + ox},${gz + oz}`) || []) found.add(b);
+    }
+    return found;
+  };
+
   // --- 9. Circle vs Building OBB Collision Resolver ---
   const resolveBuildingCollision = (x, z, radius) => {
     let rx = x;
@@ -1579,6 +1589,7 @@ export async function buildSaltaWorld(scene, worldData, textures, cityData = nul
     streetLamps: streets.lamps,
     getStreetInfoAt,
     resolveBuildingCollision,
+    collidersNear,
     roadSegments,
     trees: {
       positions: treePositions,

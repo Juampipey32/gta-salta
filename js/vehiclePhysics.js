@@ -32,7 +32,8 @@ export class VehiclePhysics {
     this.y = this.getHeightAt(x, z);
   }
 
-  step(dt, input) {
+  // Engine, brakes, steering and tyre grip: what the car wants to do, before anything is moved
+  drive(dt, input) {
     // input: { throttle (0..1), brake (0..1), steer (-1..1), handbrake (bool) }
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
@@ -91,11 +92,17 @@ export class VehiclePhysics {
     const speedFactor = Math.min(1, Math.abs(vForward) / 4.0);
     const turnDir = vForward >= -0.2 ? 1 : -1;
     const yawRate = this.steerAngle * 3.15 * speedFactor * turnDir * (input.handbrake ? 1.38 : 1.0);
-    this.yaw += yawRate * dt;
-
     // Lateral tire grip (lower grip on handbrake for satisfying GTA drift)
     const latGrip = input.handbrake ? 2.4 : 9.2 * this.tune.grip;
+    const vLateral0 = vLateral;
     vLateral *= Math.exp(-latGrip * dt);
+    return { vForward, vLateral, vLateral0, latGrip, yawRate, longAccel, slope };
+  }
+
+  step(dt, input) {
+    const d = this.drive(dt, input);
+    const { vForward, vLateral } = d;
+    this.yaw += d.yawRate * dt;
 
     // Recompute world velocity from new orientation
     const nFwdX = -Math.sin(this.yaw);
@@ -131,16 +138,20 @@ export class VehiclePhysics {
     }
 
     this.y = this.getHeightAt(this.x, this.z);
+    if (impactStrength > 5.5) {
+      this.health = Math.max(0, this.health - Math.min(22, (impactStrength - 5.0) * 1.1));
+    }
+    return this.finish(dt, input, d, impactStrength, d.slope * 0.65);
+  }
+
+  // Speedometer, body lean, wheels and skid, from what the car just did
+  finish(dt, input, { vForward, vLateral, longAccel, yawRate }, impact, slopePitch) {
     this.speed = vForward;
     const kmh = Math.abs(vForward) * 3.6;
     if (kmh > this.maxSpeedReached) this.maxSpeedReached = kmh;
 
-    if (impactStrength > 5.5) {
-      this.health = Math.max(0, this.health - Math.min(22, (impactStrength - 5.0) * 1.1));
-    }
-
     // Suspension pitch & roll
-    const targetPitch = Math.max(-0.06, Math.min(0.06, -longAccel * 0.0022)) + slope * 0.65;
+    const targetPitch = Math.max(-0.06, Math.min(0.06, -longAccel * 0.0022)) + slopePitch;
     const targetRoll = Math.max(-0.08, Math.min(0.08, -yawRate * vForward * 0.0032));
     this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * 10);
     this.roll += (targetRoll - this.roll) * Math.min(1, dt * 10);
@@ -154,7 +165,7 @@ export class VehiclePhysics {
       Math.min(1, Math.abs(vLateral) / 6.5) * 0.9;
 
     return {
-      impact: impactStrength,
+      impact,
       reversing: vForward < -0.5,
       braking: (input.brake > 0.1 && vForward > 0.4) || input.handbrake,
     };
