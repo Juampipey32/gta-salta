@@ -425,7 +425,9 @@ class GameApp {
     this.peugeot = createPeugeot207(this.textures.plate);
     this.scene.add(this.peugeot.group);
 
-    this.carPhys = new VehiclePhysics(
+    const rapier = new URLSearchParams(location.search).has("rapier") && (await import("./crashPhysics.js"));
+    const sp = this.world.spawnCarPos;
+    this.carPhys = rapier ? await rapier.RapierVehicle.create(sp.x, sp.z, sp.yaw, this.world) : new VehiclePhysics(
       this.world.spawnCarPos.x,
       this.world.spawnCarPos.z,
       this.world.spawnCarPos.yaw,
@@ -455,6 +457,11 @@ class GameApp {
       quality: this.qualityKey,
     });
     await step("Colgando los carteles", 71);
+    if (rapier) {
+      this.carPhys.traffic = this.traffic;
+      this.traffic.crash = this.carPhys;
+      this.traffic.settleLoose = rapier.settleLoose;
+    }
     this.signs = new StreetSigns({ scene: this.scene, renderer: this.renderer, world: this.world, graph: this.traffic.graph });
     this.minimap = new Minimap($("minimap-canvas"), this.worldData);
 
@@ -1601,7 +1608,9 @@ class GameApp {
     const minGround = this.world.getHeightAt(desiredX, desiredZ) + 0.9;
     const desiredY = Math.max(minGround, py + height + (this.camOrbitPitch - 0.22) * 4.5);
 
-    const lerpRate = Math.min(1, dt * 9.5);
+    // After a fast trip it appears behind the car instead of flying across the city, through the walls
+    const far = Math.hypot(desiredX - this.camera.position.x, desiredZ - this.camera.position.z) > 25;
+    const lerpRate = far ? 1 : Math.min(1, dt * 9.5);
     this.camera.position.x += (desiredX - this.camera.position.x) * lerpRate;
     this.camera.position.y += (desiredY - this.camera.position.y) * lerpRate;
     this.camera.position.z += (desiredZ - this.camera.position.z) * lerpRate;
@@ -1858,6 +1867,7 @@ class GameApp {
     // Sync Peugeot 207 visual transform + wheels + suspension
     this.peugeot.group.position.set(this.carPhys.x, this.carPhys.y, this.carPhys.z);
     this.peugeot.group.rotation.y = this.carPhys.yaw;
+    if (this.carPhys.quat) this.peugeot.group.quaternion.copy(this.carPhys.quat);
     this.peugeot.updateVisuals(
       this.carPhys.steerAngle,
       this.carPhys.wheelSpin,

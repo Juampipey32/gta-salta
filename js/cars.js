@@ -69,7 +69,6 @@ const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3(1, 1, 1);
-const _up = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color();
 
 export class CarFleet {
@@ -225,7 +224,7 @@ export class CarFleet {
       const idx = c[li];
       if (idx >= this.max) continue;
       c[li]++;
-      _q.setFromAxisAngle(_up, v.mesh.rotation.y);
+      _q.copy(v.mesh.quaternion);
       _p.copy(pos);
       _m.compose(_p, _q, _s);
       const meshes = model.lods[li];

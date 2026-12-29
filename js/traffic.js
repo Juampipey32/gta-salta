@@ -328,6 +328,7 @@ export class TrafficManager {
     this.fleet.setQuality(key);
     while (this.vehicles.length > this.maxCars) {
       const v = this.vehicles.pop();
+      this.crash?.release(v);
       v.mesh.visible = false;
       this.pool.push(v);
     }
@@ -411,6 +412,7 @@ export class TrafficManager {
 
   // Put a car on a drivable edge near the player. far=true keeps it out of sight.
   spawn(v, px, pz, minR, maxR) {
+    this.crash?.release(v);
     const cam = this.camera;
     let fx = 0;
     let fz = 0;
@@ -604,6 +606,22 @@ export class TrafficManager {
         continue;
       }
 
+      // hit by the 207 (Rapier trial): the physics moves it
+      if (v.loose) {
+        const next = this.settleLoose(v, this, px, pz);
+        if (next === "drive") {
+          this.crash.release(v);
+          v.back = 3;
+        } else if (next === "gone") {
+          if (!this.spawn(v, px, pz, 60, this.range - 10)) v.mesh.visible = false;
+        }
+        if (!v.braking) {
+          v.braking = true;
+          if (v.tailMat) v.tailMat.color.setRGB(3.2, 0.12, 0.08);
+        }
+        continue;
+      }
+
       const e = v.edge;
       let v0 = speedFor(e) * v.drive;
       const rest = e.len - v.s;
@@ -708,7 +726,8 @@ export class TrafficManager {
       // smooth the drawn car toward its lane point; the heading follows the motion,
       // which rounds the corners
       this.placeTarget(v);
-      const k = 1 - Math.exp(-dt * 7);
+      if (v.back > 0) v.back -= dt; // after a crash it eases back into its lane
+      const k = 1 - Math.exp(-dt * (v.back > 0 ? 7 - v.back * 1.9 : 7));
       const dx = v.tx - v.x;
       const dz = v.tz - v.z;
       if (dx * dx + dz * dz > 100) {
@@ -721,7 +740,7 @@ export class TrafficManager {
       const mvx = v.x - (v.px ?? v.x);
       const mvz = v.z - (v.pz ?? v.z);
       if (mvx * mvx + mvz * mvz > 1e-5) {
-        const want = Math.atan2(-mvx, -mvz);
+        const want = v.back > 0 ? Math.atan2(-v.edge.dx, -v.edge.dz) : Math.atan2(-mvx, -mvz);
         let d = want - v.yaw;
         d = Math.atan2(Math.sin(d), Math.cos(d));
         v.yaw += d * Math.min(1, dt * 9);
@@ -741,6 +760,7 @@ export class TrafficManager {
 
       // collision with the player's car
       const touch =
+        !this.crash &&
         Math.abs(playerCar.y - v.y) < 3 &&
         carContact({ x: playerCar.x, z: playerCar.z, yaw: playerCar.yaw, ...MY_CAR }, { x: v.x, z: v.z, yaw: v.yaw, hw: v.halfW, hl: v.len * 0.49 });
       if (touch) {
