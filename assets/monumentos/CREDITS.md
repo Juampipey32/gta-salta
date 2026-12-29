@@ -46,3 +46,9 @@ npx gltfpack -i san-francisco-sin-comprimir.glb -o assets/monumentos/san-francis
 `plaza9-bronces.glb` y `plaza9-piezas.glb`: monumento a Arenales, fuente, glorieta, faroles, bancos, rejas y palmeras.
 Hechos con código propio (`tools/monumentos/plaza9julio.py`), mirando fotos de la plaza solo como referencia.
 Los caminos, la fuente, el monumento y la glorieta están donde los ubica OpenStreetMap (© colaboradores de OpenStreetMap, ODbL).
+
+## Planta de Cosalta
+
+Se dibuja con código propio en `js/cosalta.js`, sin archivos de terceros. El terreno y el camino interno son los de
+OpenStreetMap (© colaboradores de OpenStreetMap, ODbL); las formas salen de mirar fotos de la calle solo como referencia.
+El cartel es un dibujo propio inspirado en la marca, que pertenece a la Cooperativa Salteña de Tamberos.
