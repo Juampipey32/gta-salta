@@ -1601,7 +1601,9 @@ class GameApp {
     const minGround = this.world.getHeightAt(desiredX, desiredZ) + 0.9;
     const desiredY = Math.max(minGround, py + height + (this.camOrbitPitch - 0.22) * 4.5);
 
-    const lerpRate = Math.min(1, dt * 9.5);
+    // After a fast trip it appears behind the car instead of flying across the city, through the walls
+    const far = Math.hypot(desiredX - this.camera.position.x, desiredZ - this.camera.position.z) > 25;
+    const lerpRate = far ? 1 : Math.min(1, dt * 9.5);
     this.camera.position.x += (desiredX - this.camera.position.x) * lerpRate;
     this.camera.position.y += (desiredY - this.camera.position.y) * lerpRate;
     this.camera.position.z += (desiredZ - this.camera.position.z) * lerpRate;
