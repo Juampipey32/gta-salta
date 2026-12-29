@@ -56,6 +56,8 @@ const LANDMARKS = [
   ["cabildo", "Cabildo", "Caseros, frente a la plaza", "church"],
   ["plaza", "Plaza 9 de Julio", "Zuviría, frente a la glorieta", "landmark"],
   ["sanfrancisco", "Iglesia San Francisco", "Caseros y Córdoba", "church"],
+  ["teleferico", "Teleférico", "Parque San Martín: subite en cabina al cerro", "cable-car"],
+  ["sanbernardo", "Cerro San Bernardo", "El mirador, con toda la ciudad abajo", "mountain"],
   ["cosalta", "Cosalta", "Los Lanceros 1450", "factory"],
 ];
 

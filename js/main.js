@@ -665,6 +665,7 @@ class GameApp {
 
   // Puts the player on foot next to the 207 at Los Azahares 69
   goHome() {
+    this.ride = null;
     const sp = this.world.spawnCarPos;
     const pp = this.world.spawnPlayerPos;
     this.carPhys.resetPose(sp.x, sp.z, sp.yaw);
@@ -687,6 +688,7 @@ class GameApp {
   }
 
   putInCar(x, z, yaw) {
+    this.ride = null;
     this.inCar = true;
     this.peugeot.setDriverVisible(true);
     this.character.group.visible = false;
@@ -782,7 +784,12 @@ class GameApp {
     let next = null;
     if (!this.missions.active && !this.paused) {
       const near = (p, r) => Math.hypot(px - p.x, pz - p.z) < r;
-      if (this.inCar && near(this.missions.taller, 6)) {
+      const platform = !this.inCar && !this.ride && this.world.teleferico.platformAt(px, pz);
+      if (this.ride) {
+        if (!this.world.teleferico.platformAt(px, pz)) next = { key: "llegar", text: "Llegar ya", run: () => this.getOffCabin() };
+      } else if (platform) {
+        next = { key: platform, text: platform === "abajo" ? "Subir al cerro en el Teleférico" : "Bajar a la ciudad en el Teleférico", run: () => this.boardCabin(platform) };
+      } else if (this.inCar && near(this.missions.taller, 6)) {
         next = { key: "taller", text: `Entrar al ${TALLER.name}`, run: () => this.openWorkshop() };
       } else {
         for (const m of this.missions.available()) {
@@ -1061,7 +1068,76 @@ class GameApp {
     this.setPaused(false);
   }
 
+  // ---- Teleférico: the cabins never stop; the player goes in one and gets off at the other end ----
+  boardCabin(from) {
+    const tele = this.world.teleferico;
+    const cabin = tele.cabins[tele.nextCabin(from, this.player.x, this.player.z)];
+    if (!cabin) return;
+    this.ride = { cabin, to: from === "abajo" ? "arriba" : "abajo", inside: false, dist: 5 };
+    this.camYaw = tele.downhill;
+    this.camOrbitPitch = 0.22;
+    this.playerVel.x = this.playerVel.z = 0;
+    this.audio.playDoor();
+    $("t-enter").hidden = true;
+    this.showToast(this.touchEnabled ? "Deslizá el dedo para mirar la ciudad" : "Mirá con el mouse. Con C mirás desde adentro", 4200);
+  }
+
+  getOffCabin() {
+    const { to } = this.ride;
+    const p = this.world.teleferico.landing[to];
+    this.ride = null;
+    Object.assign(this.player, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, vy: 0, grounded: true, speed: 0 });
+    this.camYaw = p.yaw;
+    this.camTarget = null;
+    this.character.group.visible = true;
+    this.audio.playDoor();
+    this.showToast(to === "arriba" ? "Cerro San Bernardo. El mirador está bajando la escalera" : "Parque San Martín", 4200);
+  }
+
+  stepRide(dt) {
+    const { cabin, to } = this.ride;
+    if (this.world.teleferico.arrived(cabin, to)) return this.getOffCabin();
+    const p = this.player;
+    p.x = cabin.x;
+    p.y = cabin.y + 0.08;
+    p.z = cabin.z;
+    p.vy = p.speed = 0;
+    p.grounded = true;
+    p.yaw = this.camYaw;
+    this.character.group.position.set(p.x, p.y, p.z);
+    this.character.group.rotation.y = p.yaw;
+    this.character.group.visible = !this.ride.inside;
+    this.character.update(dt, 0, true, false);
+  }
+
+  updateRideCamera(dt, px, py, pz) {
+    const r = this.ride;
+    const sin = Math.sin(this.camYaw), cos = Math.cos(this.camYaw);
+    if (r.inside) {
+      this.camera.position.set(px, py + 1.55, pz);
+      this.camera.lookAt(px - sin * 10, py + 1.55 - (this.camOrbitPitch - 0.1) * 11, pz - cos * 10);
+      return;
+    }
+    // closer inside the halls, further out on the line
+    r.dist += ((this.world.teleferico.platformAt(px, pz) ? 4.6 : 8) - r.dist) * (1 - Math.exp(-1.5 * dt));
+    const cx = px + sin * r.dist, cz = pz + cos * r.dist;
+    const cy = Math.max(this.world.getHeightAt(cx, cz) + 0.9, py + 2 + (this.camOrbitPitch - 0.16) * r.dist * 1.2);
+    this.camera.position.set(cx, cy, cz);
+    this.camera.lookAt(px, py + 1.3, pz);
+  }
+
+  // From high up the haze opens and more of the city is drawn
+  updateLift() {
+    const k = Math.max(0, Math.min(1, (this.camera.position.y - 70) / 110));
+    const p = TIME_PRESETS[this.timeKey] || TIME_PRESETS.sunset;
+    this.scene.fog.near = p.fogNear * (1 + k * 2.4);
+    this.scene.fog.far = p.fogFar * (1 + k * 1.5);
+    const step = Math.round(k * 4) / 4;
+    if (step !== this.lift) this.world.setLift((this.lift = step));
+  }
+
   toggleVehicle() {
+    if (this.ride) return;
     this.audio.init();
     if (this.inCar) {
       // Exit Peugeot 207 on driver side (left)
@@ -1110,6 +1186,7 @@ class GameApp {
       this.showToast("En misión no hay viaje rápido: hay que manejar", 2600);
       return;
     }
+    this.ride = null;
     if (!this.inCar) {
       this.inCar = true;
       this.peugeot.setDriverVisible(true);
@@ -1127,12 +1204,15 @@ class GameApp {
       cabildo: "Cabildo",
       plaza: "Plaza 9 de Julio",
       cosalta: "Cosalta, Los Lanceros 1450",
+      teleferico: "Teleférico: bajate del auto y entrá a la estación",
+      sanbernardo: "Cerro San Bernardo",
     };
     this.showToast(labels[landmarkKey] || landmarkKey, 3000);
     if (this.waypoint) this.refreshNav();
   }
 
   unstuckCar() {
+    if (this.ride) return this.getOffCabin();
     const px = this.inCar ? this.carPhys.x : this.player.x;
     const pz = this.inCar ? this.carPhys.z : this.player.z;
     const st = this.world.getStreetInfoAt(px, pz);
@@ -1216,6 +1296,7 @@ class GameApp {
         if (!$("online-panel").hidden) this.online?.togglePanel(false);
         else this.openMenu();
       }
+      else if (code === "KeyC" && this.ride) this.ride.inside = !this.ride.inside;
       else if (code === "KeyC") {
         this.camMode = (this.camMode + 1) % 3;
         const names = ["Cámara cerca", "Cámara lejos", "Cámara en el capot"];
@@ -1492,6 +1573,10 @@ class GameApp {
       return;
     }
 
+    if (this.ride) {
+      this.updateRideCamera(dt, px, py, pz);
+      return;
+    }
     if (!this.inCar) {
       this.updateFootCamera(dt, px, py, pz);
       return;
@@ -1748,6 +1833,7 @@ class GameApp {
       return;
     }
 
+    this.world.teleferico.move();
     const steps = Math.ceil(dt / 0.034);
     const sdt = dt / steps;
     for (let i = 0; i < steps; i++) {
@@ -1756,7 +1842,8 @@ class GameApp {
       } else {
         // Parked: handbrake only (the brake pedal would put it in reverse)
         this.carPhys.step(sdt, { throttle: 0, brake: 0, steer: 0, handbrake: true });
-        this.stepPlayerOnFoot(sdt);
+        if (this.ride) this.stepRide(sdt);
+        else this.stepPlayerOnFoot(sdt);
       }
       this.online?.collide(sdt);
     }
@@ -1799,6 +1886,7 @@ class GameApp {
 
     // Camera + Sky + Minimap + HUD
     this.updateCamera(dt, px, py, pz, pyaw);
+    this.updateLift();
     this.sky.update(tSec, this.camera.position);
     const stInfo = this.world.getStreetInfoAt(px, pz);
     this.updateMissionAndHud(px, pz, stInfo, dt, tSec);
